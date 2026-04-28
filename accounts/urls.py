@@ -1,6 +1,7 @@
 from django.urls import path
 from django.views.decorators.csrf import csrf_exempt
 from . import views
+from .admin_analytics_views import AdminMonthlyInvestorsView, MonthlyInvestorsView
 
 app_name = 'accounts'
 
@@ -27,6 +28,8 @@ urlpatterns = [
     path('admin/downline-overview/', views.AdminDownlineOverviewView.as_view(), name='admin_downline_overview'),
     path('admin/decode-response/', views.AdminDecodeApiResponseView.as_view(), name='admin_decode_api_response'),
     path('admin/settings/', views.AdminGeneralSettingView.as_view(), name='admin_general_settings'),
+    path('admin/investors/monthly/', AdminMonthlyInvestorsView.as_view(), name='admin_monthly_investors'),
+    path('investors/monthly/', MonthlyInvestorsView.as_view(), name='monthly_investors'),
     path('settings/', views.PublicGeneralSettingView.as_view(), name='public_general_settings'),
     path('balance-statistics/today/', views.BalanceStatisticsTodayView.as_view(), name='balance_statistics_today'),
     path('balance-statistics/all-time/', views.BalanceStatisticsAllTimeView.as_view(), name='balance_statistics_all_time'),

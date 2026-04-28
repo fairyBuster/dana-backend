@@ -5,6 +5,7 @@ from rest_framework.decorators import action
 from drf_spectacular.utils import extend_schema, OpenApiResponse, inline_serializer
 from rest_framework import serializers
 from django.db import transaction
+from django.db.models import Count, Sum
 from django.utils import timezone
 from decimal import Decimal
 import random
@@ -92,6 +93,8 @@ class AttendanceLogViewSet(viewsets.ReadOnlyModelViewSet):
                         'next_claim_date': serializers.DateField(),
                         'cycle_days': serializers.IntegerField(allow_null=True),
                         'cycle_day': serializers.IntegerField(allow_null=True),
+                        'total_claimed_amount': serializers.DecimalField(max_digits=15, decimal_places=2),
+                        'total_claim_count': serializers.IntegerField(),
                     },
                 ),
                 description='Current attendance streak for authenticated user'
@@ -112,6 +115,10 @@ class AttendanceLogViewSet(viewsets.ReadOnlyModelViewSet):
 
         has_claimed_today = bool(last_log and last_log.date == today)
         can_claim_today = not AttendanceLog.objects.filter(user=user, date=today).exists()
+        aggregate_data = AttendanceLog.objects.filter(user=user).aggregate(
+            total_claimed_amount=Sum('amount'),
+            total_claim_count=Count('id'),
+        )
 
         streak_val = 0
         if last_log:
@@ -133,6 +140,8 @@ class AttendanceLogViewSet(viewsets.ReadOnlyModelViewSet):
             'next_claim_date': today + timezone.timedelta(days=1),
             'cycle_days': cycle_days,
             'cycle_day': cycle_day,
+            'total_claimed_amount': aggregate_data.get('total_claimed_amount') or Decimal('0.00'),
+            'total_claim_count': int(aggregate_data.get('total_claim_count') or 0),
         })
 
     @extend_schema(

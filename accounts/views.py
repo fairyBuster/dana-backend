@@ -19,7 +19,7 @@ from django.db.models import Sum, Count, Q
 from django.utils import timezone
 from datetime import datetime, timedelta
 from decimal import Decimal
-from drf_spectacular.utils import extend_schema, extend_schema_view, OpenApiExample, OpenApiResponse
+from drf_spectacular.utils import extend_schema, extend_schema_view, OpenApiExample, OpenApiResponse, OpenApiParameter
 from .serializers import RankLevelSerializer, RankStatusResponseSerializer
 from .models import RankLevel
 from .utils import calculate_user_rank_progress, calculate_user_rank_progress_breakdown, send_whatsapp_otp, check_whatsapp_registered, validate_whatsapp_otp, normalize_phone
@@ -50,6 +50,7 @@ from django.contrib.auth import authenticate, login, logout
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.views.decorators.csrf import csrf_protect
+from django.core.paginator import Paginator, EmptyPage
 
 User = get_user_model()
 
@@ -698,6 +699,26 @@ class DownlineOverviewView(APIView):
     API endpoint to get downline members overview with commission statistics
     """
     permission_classes = (IsAuthenticated,)
+    members_page_size = 20
+
+    def _paginate_level_members(self, level_data, page_number):
+        paginator = Paginator(level_data['members'], self.members_page_size)
+        try:
+            members_page = paginator.page(page_number)
+        except EmptyPage:
+            members_page = paginator.page(paginator.num_pages if paginator.num_pages > 0 else 1)
+
+        paginated_level = dict(level_data)
+        paginated_level['members'] = list(members_page.object_list)
+        paginated_level['members_pagination'] = {
+            'page': members_page.number,
+            'per_page': self.members_page_size,
+            'total_pages': paginator.num_pages,
+            'total_members': paginator.count,
+            'has_next': members_page.has_next(),
+            'has_previous': members_page.has_previous(),
+        }
+        return paginated_level
     
     def _get_downlines_by_level(self, user, max_level=5):
         """Get downline members organized by level (1-5) with bulk aggregations"""
@@ -809,11 +830,11 @@ class DownlineOverviewView(APIView):
                     m.total_investments = i.get('total_investments', 0) or 0
                     m.total_investment_amount = i.get('total_investment_amount', 0) or 0
                     m.active_investments = i.get('active_investments', 0) or 0
-                    m.is_active = (m.active_investments > 0)
-
                     m.total_deposits = d.get('total_deposits', 0) or 0
                     m.total_deposit_amount = d.get('total_deposit_amount', 0) or 0
                     m.completed_deposits = d.get('total_deposits', 0) or 0
+                    # Anggap aktif jika pernah deposit completed.
+                    m.is_active = (m.completed_deposits > 0)
 
                     m.transaction_history = history_map.get(m.id, [])
 
@@ -841,6 +862,14 @@ class DownlineOverviewView(APIView):
     
     @extend_schema(
         description='Get downline members overview with commission statistics (levels 1-5)',
+        parameters=[
+            OpenApiParameter(
+                name='page',
+                type=int,
+                description='Halaman anggota per level. Setiap level menampilkan maksimal 20 anggota.',
+                required=False,
+            ),
+        ],
         responses={
             200: OpenApiResponse(
                 description='Downline overview retrieved successfully',
@@ -895,6 +924,12 @@ class DownlineOverviewView(APIView):
         """Get downline members overview with commission statistics"""
         user = request.user
         levels_data = self._get_downlines_by_level(user)
+        try:
+            page_number = int(request.query_params.get('page', '1'))
+        except (TypeError, ValueError):
+            page_number = 1
+        if page_number < 1:
+            page_number = 1
         
         # Calculate overall totals
         total_members = sum(level['member_count'] for level in levels_data.values())
@@ -930,11 +965,7 @@ class DownlineOverviewView(APIView):
         # Add levels data in order
         for level in range(1, 6):
             if level in levels_data:
-                level_data = levels_data[level]
-                # Hapus serialisasi dini; biarkan DownlineOverviewSerializer menangani nested members
-                # Serialize members
-                # members_serializer = DownlineMemberSerializer(level_data['members'], many=True)
-                # level_data['members'] = members_serializer.data
+                level_data = self._paginate_level_members(levels_data[level], page_number)
                 response_data['levels'].append(level_data)
         
         serializer = DownlineOverviewSerializer(response_data)
@@ -1059,11 +1090,11 @@ class AdminDownlineOverviewView(APIView):
                     m.total_investments = i.get('total_investments', 0) or 0
                     m.total_investment_amount = i.get('total_investment_amount', 0) or 0
                     m.active_investments = i.get('active_investments', 0) or 0
-                    m.is_active = (m.active_investments > 0)
-
                     m.total_deposits = d.get('total_deposits', 0) or 0
                     m.total_deposit_amount = d.get('total_deposit_amount', 0) or 0
                     m.completed_deposits = d.get('total_deposits', 0) or 0
+                    # Anggap aktif jika pernah deposit completed.
+                    m.is_active = (m.completed_deposits > 0)
 
                     m.transaction_history = history_map.get(m.id, [])
 
@@ -1280,8 +1311,11 @@ class BalanceStatisticsView(APIView):
         
         # Set date filter berdasarkan period
         if period == 'today':
-            today = timezone.now().date()
-            date_filter = Q(created_at__date=today)
+            today = timezone.localdate()
+            tz = timezone.get_current_timezone()
+            start_dt = timezone.make_aware(datetime.combine(today, datetime.min.time()), tz)
+            end_dt = start_dt + timedelta(days=1)
+            date_filter = Q(created_at__gte=start_dt, created_at__lt=end_dt)
             period_label = 'today'
         else:
             date_filter = Q()  # No date filter for all time
@@ -1564,9 +1598,9 @@ class DownlineStatsView(APIView):
 
             members_total = len(member_ids)
 
-            # Aktif jika punya investasi apapun
+            # Aktif jika pernah deposit (COMPLETED)
             active_user_ids = set(
-                Investment.objects.filter(user_id__in=member_ids)
+                Deposit.objects.filter(user_id__in=member_ids, status='COMPLETED')
                 .values_list('user_id', flat=True)
                 .distinct()
             )
@@ -1880,14 +1914,13 @@ class TopActiveLevel1View(APIView):
         }
     )
     def get(self, request):
-        from products.models import Investment
+        from deposits.models import Deposit
         from django.db.models import Count
 
         rows = (
-            Investment.objects
+            Deposit.objects
             .filter(
-                status='ACTIVE',
-                product__qualify_as_active_investment=True,
+                status='COMPLETED',
                 user__referral_by__isnull=False,
                 user__referral_by__is_staff=False,
                 user__referral_by__is_superuser=False,

@@ -18,7 +18,7 @@ class AttendanceSettingsAdmin(admin.ModelAdmin):
     search_fields = ('id',)
     readonly_fields = ('created_at', 'updated_at')
 
-    def get_fieldsets(self, request, obj=None):
+    def _resolve_cycle_days(self, request, obj=None):
         cycle_days_raw = None
         if request.method == 'POST':
             cycle_days_raw = (request.POST.get('daily_cycle_days') or '').strip()
@@ -37,21 +37,61 @@ class AttendanceSettingsAdmin(admin.ModelAdmin):
             cycle_days = 7
         if cycle_days > 31:
             cycle_days = 31
+        return cycle_days
 
+    def _resolve_reward_type(self, request, obj=None):
         reward_type = None
         if request.method == 'POST':
             reward_type = (request.POST.get('reward_type') or '').strip() or None
         if reward_type is None:
             reward_type = getattr(obj, 'reward_type', None)
+        return reward_type
+
+    def get_form(self, request, obj=None, **kwargs):
+        form = super().get_form(request, obj, **kwargs)
+        cycle_days = self._resolve_cycle_days(request, obj)
+        reward_type = self._resolve_reward_type(request, obj)
+
+        if 'consecutive_bonus_enabled' in form.base_fields:
+            if reward_type == 'daily':
+                form.base_fields['consecutive_bonus_enabled'].help_text = (
+                    f'Aktifkan bonus beruntun untuk mode daily cycle. '
+                    f'Jika ON, bonus hanya tersedia saat user mencapai hari terakhir siklus (Day {cycle_days}).'
+                )
+            else:
+                form.base_fields['consecutive_bonus_enabled'].help_text = (
+                    'Aktifkan bonus beruntun berdasarkan milestone streak. '
+                    'Jika ON, user bisa mendapat bonus saat mencapai 7 hari dan 30 hari berturut-turut.'
+                )
+
+        if 'bonus_claim_separate_enabled' in form.base_fields:
+            form.base_fields['bonus_claim_separate_enabled'].help_text = (
+                'Jika ON, bonus tidak ikut dibayar saat klaim attendance harian dan harus diklaim manual lewat claim bonus. '
+                'Jika OFF, bonus otomatis ikut masuk ke klaim attendance saat syarat bonus terpenuhi.'
+            )
+
+        return form
+
+    def get_fieldsets(self, request, obj=None):
+        cycle_days = self._resolve_cycle_days(request, obj)
+        reward_type = self._resolve_reward_type(request, obj)
 
         daily_fields = ('daily_cycle_days',) + tuple(f'day_{i}' for i in range(1, cycle_days + 1))
 
         if reward_type == 'daily':
             bonus_fields = ('consecutive_bonus_enabled', 'bonus_claim_separate_enabled', 'bonus_7_days')
-            bonus_desc = f'Jika ON: bonus diberikan di hari terakhir siklus (Day {cycle_days}).'
+            bonus_desc = (
+                f'Untuk mode Daily Sequence, bonus diberikan saat user mencapai hari terakhir siklus (Day {cycle_days}). '
+                f'`Consecutive bonus enabled` mengaktifkan bonus ini. '
+                f'`Bonus claim separate enabled` menentukan apakah bonus dibayar otomatis saat claim attendance atau harus diklaim manual terpisah.'
+            )
         else:
             bonus_fields = ('consecutive_bonus_enabled', 'bonus_claim_separate_enabled', 'bonus_7_days', 'bonus_30_days')
-            bonus_desc = None
+            bonus_desc = (
+                'Untuk mode selain Daily Sequence, bonus memakai milestone streak 7 hari dan 30 hari. '
+                '`Consecutive bonus enabled` mengaktifkan bonus milestone tersebut. '
+                '`Bonus claim separate enabled` menentukan apakah bonus dibayar otomatis saat claim attendance atau harus diklaim manual terpisah.'
+            )
 
         fieldsets = (
             (None, {

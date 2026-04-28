@@ -90,7 +90,7 @@ class RegisterSerializer(serializers.ModelSerializer):
         return attrs
 
     def create(self, validated_data):
-        validated_data.setdefault('rank', 1)
+        validated_data.setdefault('rank', 0)
         validated_data.pop('password2', None)
         validated_data.pop('otp', None)
         withdraw_pin = (validated_data.pop('withdraw_pin', None) or '').strip()
@@ -580,6 +580,7 @@ class DownlineLevelSerializer(serializers.Serializer):
     completed_deposits = serializers.IntegerField()
     
     members = DownlineMemberSerializer(many=True)
+    members_pagination = serializers.DictField(required=False)
 
 
 class DownlineOverviewSerializer(serializers.Serializer):

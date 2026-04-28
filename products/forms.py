@@ -27,3 +27,10 @@ class ProductAdminForm(forms.ModelForm):
             self.fields['min_required_rank'].widget = forms.Select(choices=choices)
             self.fields['min_required_rank'].label = 'Minimum Rank'
             self.fields['min_required_rank'].help_text = 'Pilih dari RankLevel agar konsisten'
+
+    def clean(self):
+        cleaned = super().clean()
+        required_product = cleaned.get('required_product')
+        if required_product and self.instance and self.instance.pk and required_product.pk == self.instance.pk:
+            raise forms.ValidationError('Required product tidak boleh sama dengan produk ini.')
+        return cleaned

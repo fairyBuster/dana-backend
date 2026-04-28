@@ -44,3 +44,8 @@ class DepositAdmin(admin.ModelAdmin):
     list_filter = ('gateway', 'status', 'wallet_type')
     search_fields = ('order_num', 'user__phone', 'user__username')
     readonly_fields = ('created_at', 'updated_at', 'payment_url', 'request_params', 'response_payload', 'callback_payload', 'callback_at')
+    autocomplete_fields = ('user', 'transaction')
+    list_select_related = ('user', 'transaction')
+
+    def get_queryset(self, request):
+        return super().get_queryset(request).select_related('user', 'transaction')

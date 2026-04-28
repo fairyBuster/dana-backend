@@ -39,13 +39,48 @@ services:
       POSTGRES_USER: ${DATABASE_USER}
       POSTGRES_PASSWORD: ${DATABASE_PASSWORD}
     volumes:
-      - postgres_data:/var/lib/postgresql
+      - postgres_data:/var/lib/postgresql/data
+      - ./database:/docker-entrypoint-initdb.d:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
       interval: 10s
       timeout: 5s
       retries: 10
     restart: unless-stopped
+
+  db_backup:
+    image: postgres:18
+    env_file:
+      - .env
+    environment:
+      PGPASSWORD: ${DATABASE_PASSWORD}
+    volumes:
+      - ./backups:/backups
+    depends_on:
+      - db
+    restart: unless-stopped
+    command:
+      - /bin/sh
+      - -c
+      - |
+        set -eu
+        mkdir -p /backups
+        echo "Waiting for Postgres..."
+        until pg_isready -h db -p 5432 -U "$$DATABASE_USER" -d "$$DATABASE_NAME"; do
+          sleep 2
+        done
+        echo "Postgres is ready."
+        while true; do
+          ts="$$(date +%Y%m%d_%H%M%S)"
+          out="/backups/$${DATABASE_NAME}_$${ts}.sql.gz"
+          echo "Creating backup: $${out}"
+          pg_dump -h db -p 5432 -U "$$DATABASE_USER" -d "$$DATABASE_NAME" | gzip > "$${out}"
+          keep="$${BACKUP_KEEP:-8}"
+          if [ "$${keep}" -gt 0 ]; then
+            ls -1t /backups/*.sql.gz 2>/dev/null | tail -n +$$(($${keep}+1)) | xargs -r rm -f || true
+          fi
+          sleep "$${BACKUP_INTERVAL_SECONDS:-86400}"
+        done
   
   pgbouncer:
     image: edoburu/pgbouncer:latest

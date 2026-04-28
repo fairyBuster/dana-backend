@@ -158,7 +158,7 @@ class ProductAdmin(admin.ModelAdmin):
                            'Jika Qualify as active investment dimatikan, pembelian produk ini tidak menghitung user sebagai member aktif (rank/missions).'
         }),
         ('Purchase Restrictions', {
-            'fields': ('require_min_rank_enabled', 'min_required_rank'),
+            'fields': ('require_min_rank_enabled', 'min_required_rank', 'required_product', 'required_golongan'),
             'description': 'Batasi pembelian berdasarkan rank minimum. Contoh: Rank 2 hanya bisa membeli product 2 jika rank ≥ 2.'
         }),
         ('Rebate Settings (Purchase)', {
@@ -386,6 +386,7 @@ class InvestmentAdmin(admin.ModelAdmin):
                     'user__email', 'user__username')
     search_help_text = 'Search by: phone, product name, transaction ID, status, email, or username'
     readonly_fields = ('created_at', 'updated_at', 'expires_at', 'total_amount')
+    autocomplete_fields = ('user', 'product', 'transaction')
     list_per_page = 25
     # Removed list_filter to comply with admin interface filter policy
     

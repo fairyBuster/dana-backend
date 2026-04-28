@@ -219,10 +219,9 @@ def calculate_user_rank_progress_breakdown(user):
                 next_level.extend(ds)
                 total_downlines += len(ds)
                 for d in ds:
-                    if Investment.objects.filter(
+                    if Deposit.objects.filter(
                         user=d,
-                        status='ACTIVE',
-                        product__qualify_as_active_investment=True,
+                        status='COMPLETED',
                     ).exists():
                         active_downlines += 1
             current_level_users = next_level

@@ -201,6 +201,24 @@ class ProductViewSet(viewsets.ModelViewSet):
             # Select for update to lock the product row (for stock management)
             product = Product.objects.select_for_update().get(id=product_id)
             
+            required_product = getattr(product, 'required_product', None)
+            if required_product:
+                if required_product.id == product.id:
+                    return Response({
+                        'error': 'Konfigurasi produk tidak valid (required_product sama dengan produk ini).'
+                    }, status=status.HTTP_400_BAD_REQUEST)
+                if not Investment.objects.filter(user=user, product=required_product).exists():
+                    return Response({
+                        'error': f'Anda harus memiliki produk "{required_product.name}" terlebih dahulu sebelum membeli produk ini.'
+                    }, status=status.HTTP_400_BAD_REQUEST)
+
+            required_golongan = (getattr(product, 'required_golongan', None) or '').strip()
+            if required_golongan:
+                if not Investment.objects.filter(user=user, product__golongan=required_golongan).exists():
+                    return Response({
+                        'error': f'Anda harus sudah membeli produk golongan "{required_golongan}" terlebih dahulu sebelum membeli produk ini.'
+                    }, status=status.HTTP_400_BAD_REQUEST)
+
             total_amount = product.price * quantity
             
             # Check user balance based on product's balance source
@@ -595,21 +613,11 @@ class TransactionViewSet(viewsets.ModelViewSet):
                 pass
         
         queryset = queryset.order_by('-created_at')
-        try:
-            limit = int(request.query_params.get('limit', '100'))
-        except Exception:
-            limit = 100
-        try:
-            offset = int(request.query_params.get('offset', '0'))
-        except Exception:
-            offset = 0
-        if limit < 1:
-            limit = 1
-        if limit > 200:
-            limit = 200
-        if offset < 0:
-            offset = 0
-        queryset = queryset[offset:offset + limit]
+        page = self.paginate_queryset(queryset)
+        if page is not None:
+            serializer = self.get_serializer(page, many=True)
+            return self.get_paginated_response(serializer.data)
+
         serializer = self.get_serializer(queryset, many=True)
         return Response(serializer.data)
 
@@ -689,6 +697,7 @@ class InvestmentViewSet(viewsets.ModelViewSet):
             OpenApiParameter(name='start_date', type=str, description='Tanggal awal (YYYY-MM-DD) untuk filter created_at'),
             OpenApiParameter(name='end_date', type=str, description='Tanggal akhir (YYYY-MM-DD) untuk filter created_at'),
             OpenApiParameter(name='product_id', type=int, description='Filter berdasarkan product ID'),
+            OpenApiParameter(name='page', type=int, description='A page number within the paginated result set.'),
         ],
         responses={
             200: OpenApiResponse(
@@ -737,31 +746,21 @@ class InvestmentViewSet(viewsets.ModelViewSet):
             queryset = queryset.filter(product_id=product_id)
 
         queryset = queryset.select_related('user', 'product', 'upline_user').prefetch_related('related_withdrawal__bank_account__bank', 'related_withdrawal__withdrawal_service').order_by('-created_at')
-        try:
-            limit = int(request.query_params.get('limit', '100'))
-        except Exception:
-            limit = 100
-        try:
-            offset = int(request.query_params.get('offset', '0'))
-        except Exception:
-            offset = 0
-        if limit < 1:
-            limit = 1
-        if limit > 200:
-            limit = 200
-        if offset < 0:
-            offset = 0
-        queryset = queryset[offset:offset + limit]
-        serializer = TransactionSerializer(queryset, many=True)
+        page = self.paginate_queryset(queryset)
+        if page is not None:
+            serializer = self.get_serializer(page, many=True)
+            return self.get_paginated_response(serializer.data)
+
+        serializer = self.get_serializer(queryset, many=True)
         return Response(serializer.data)
 
     @extend_schema(
         tags=[USER_TAG],
         parameters=[
             OpenApiParameter(
-                name='limit',
+                name='page',
                 type=OpenApiTypes.INT,
-                description='Jumlah transaksi INTEREST terbaru untuk investasi ini (default 3, max 20)',
+                description='A page number within the paginated result set.',
                 required=False,
             ),
         ],
@@ -776,15 +775,6 @@ class InvestmentViewSet(viewsets.ModelViewSet):
     @action(detail=True, methods=['get'], url_path='interest-transactions')
     def investment_interest_transactions(self, request, pk=None):
         investment = self.get_object()
-
-        try:
-            limit = int(request.query_params.get('limit', '3'))
-        except Exception:
-            limit = 3
-        if limit < 1:
-            limit = 1
-        if limit > 20:
-            limit = 20
 
         base_qs = Transaction.objects.filter(
             user=investment.user,
@@ -816,8 +806,13 @@ class InvestmentViewSet(viewsets.ModelViewSet):
         else:
             qs = base_qs.filter(created_at__gte=investment.created_at)
 
-        qs = qs.select_related('user', 'product', 'upline_user', 'related_transaction').order_by('-created_at')[:limit]
-        serializer = TransactionSerializer(qs, many=True, context={'request': request})
+        qs = qs.select_related('user', 'product', 'upline_user', 'related_transaction').order_by('-created_at')
+        page = self.paginate_queryset(qs)
+        if page is not None:
+            serializer = self.get_serializer(page, many=True)
+            return self.get_paginated_response(serializer.data)
+
+        serializer = self.get_serializer(qs, many=True)
         return Response(serializer.data)
     
     @extend_schema(

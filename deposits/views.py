@@ -3,6 +3,7 @@ from django.utils import timezone
 from django.db import transaction as db_transaction
 from django.shortcuts import redirect
 from rest_framework.views import APIView
+from rest_framework.pagination import PageNumberPagination
 from rest_framework.response import Response
 from rest_framework import status, permissions
 from drf_spectacular.utils import extend_schema, OpenApiParameter, OpenApiTypes, OpenApiExample
@@ -480,6 +481,7 @@ class DepositTransactionsListView(APIView):
             OpenApiParameter(name='end_date', type=str, description='Tanggal akhir (YYYY-MM-DD)'),
             OpenApiParameter(name='gateway', type=str, description='Filter gateway (JAYAPAY/KLIKPAY)'),
             OpenApiParameter(name='order_num', type=str, description='Filter berdasarkan nomor order'),
+            OpenApiParameter(name='page', type=int, description='A page number within the paginated result set.'),
         ],
         responses=TransactionSerializer(many=True),
         description='Mengambil daftar transaksi bertipe DEPOSIT untuk user saat ini atau semua jika admin.'
@@ -535,5 +537,9 @@ class DepositTransactionsListView(APIView):
                 dep_qs = dep_qs.filter(order_num=order_num)
             queryset = queryset.filter(id__in=dep_qs.values_list('transaction_id', flat=True))
 
-        serializer = TransactionSerializer(queryset, many=True)
-        return Response(serializer.data)
+        queryset = queryset.order_by('-created_at')
+        paginator = PageNumberPagination()
+        paginator.page_size = 20
+        page = paginator.paginate_queryset(queryset, request, view=self)
+        serializer = TransactionSerializer(page, many=True)
+        return paginator.get_paginated_response(serializer.data)

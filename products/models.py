@@ -135,6 +135,21 @@ class Product(models.Model):
         blank=True,
         help_text='Rank minimum yang dibutuhkan untuk membeli (contoh: 2 untuk Rank 2)'
     )
+    required_product = models.ForeignKey(
+        'self',
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name='unlocks_products',
+        help_text='Jika diisi, user wajib sudah pernah memiliki produk ini sebelum bisa membeli produk ini',
+    )
+    required_golongan = models.CharField(
+        max_length=20,
+        blank=True,
+        null=True,
+        db_index=True,
+        help_text='Jika diisi, user wajib sudah pernah membeli produk dengan golongan ini sebelum bisa membeli produk ini',
+    )
     
     # Timestamps
     created_at = models.DateTimeField(auto_now_add=True)

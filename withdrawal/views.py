@@ -1,4 +1,5 @@
 from rest_framework import generics, permissions, status
+from rest_framework.pagination import PageNumberPagination
 from rest_framework.response import Response
 from drf_spectacular.utils import extend_schema, OpenApiParameter
 from .models import Withdrawal, WithdrawalSettings, WithdrawalService
@@ -260,6 +261,7 @@ class WithdrawalTransactionsListView(APIView):
             OpenApiParameter(name='end_date', type=str, description='Tanggal akhir (YYYY-MM-DD)'),
             OpenApiParameter(name='order_num', type=str, description='Filter berdasarkan nomor order (trx_id)'),
             OpenApiParameter(name='bank_account_id', type=int, description='Filter berdasarkan ID rekening pengguna'),
+            OpenApiParameter(name='page', type=int, description='A page number within the paginated result set.'),
         ],
         responses=TransactionSerializer(many=True),
         description='Mengambil daftar transaksi bertipe WITHDRAW untuk user saat ini atau semua jika admin.'
@@ -318,5 +320,9 @@ class WithdrawalTransactionsListView(APIView):
             wd_qs = wd_qs.filter(bank_account_id=bank_account_id)
             queryset = queryset.filter(id__in=wd_qs.values_list('transaction_id', flat=True))
 
-        serializer = TransactionSerializer(queryset, many=True)
-        return Response(serializer.data)
+        queryset = queryset.order_by('-created_at')
+        paginator = PageNumberPagination()
+        paginator.page_size = 20
+        page = paginator.paginate_queryset(queryset, request, view=self)
+        serializer = TransactionSerializer(page, many=True)
+        return paginator.get_paginated_response(serializer.data)

@@ -250,6 +250,7 @@ class InvestmentSerializer(serializers.ModelSerializer):
     product_name = serializers.CharField(source='product.name', read_only=True)
     product_price = serializers.DecimalField(source='product.price', max_digits=15, decimal_places=2, read_only=True)
     product_golongan = serializers.CharField(source='product.golongan', read_only=True, allow_null=True)
+    product_specification = serializers.CharField(source='product.specifications', read_only=True, allow_blank=True)
     transaction_id = serializers.CharField(source='transaction.trx_id', read_only=True)
     daily_profit = serializers.DecimalField(max_digits=15, decimal_places=2, read_only=True)
     total_potential_profit = serializers.DecimalField(max_digits=15, decimal_places=2, read_only=True)
@@ -342,7 +343,7 @@ class InvestmentSerializer(serializers.ModelSerializer):
             'user', 'transaction', 'total_amount', 'profit_type', 'profit_rate', 
             'profit_method', 'claim_reset_mode', 'duration_days', 'expires_at',
             'last_claim_time', 'next_claim_time', 'total_claimed_profit', 'status',
-            'created_at', 'updated_at', 'user_phone', 'product_name', 'product_price', 'product_golongan', 'transaction_id', 'daily_profit',
+            'created_at', 'updated_at', 'user_phone', 'product_name', 'product_price', 'product_golongan', 'product_specification', 'transaction_id', 'daily_profit',
             'total_potential_profit', 'remaining_profit', 'can_claim_today', 'can_claim_manually',
             'next_claim_time_calculated', 'profit_random_min', 'profit_random_max'
         )
@@ -379,6 +380,24 @@ class ProductPurchaseSerializer(serializers.Serializer):
                     raise serializers.ValidationError({
                         'product_id': f'Produk ini hanya bisa dibeli oleh user dengan rank minimal {min_rank}. Rank Anda: {user_rank or "-"}'
                     })
+
+        required_product = getattr(product, 'required_product', None)
+        if required_product:
+            if required_product.id == product.id:
+                raise serializers.ValidationError({
+                    'product_id': 'Konfigurasi produk tidak valid (required_product sama dengan produk ini).'
+                })
+            if not Investment.objects.filter(user=user, product=required_product).exists():
+                raise serializers.ValidationError({
+                    'product_id': f'Anda harus memiliki produk "{required_product.name}" terlebih dahulu sebelum membeli produk ini.'
+                })
+
+        required_golongan = (getattr(product, 'required_golongan', None) or '').strip()
+        if required_golongan:
+            if not Investment.objects.filter(user=user, product__golongan=required_golongan).exists():
+                raise serializers.ValidationError({
+                    'product_id': f'Anda harus sudah membeli produk golongan "{required_golongan}" terlebih dahulu sebelum membeli produk ini.'
+                })
         
         if product.stock_enabled and product.stock < quantity:
             raise serializers.ValidationError({
@@ -390,7 +409,6 @@ class ProductPurchaseSerializer(serializers.Serializer):
                 'quantity': f'Kuantitas melebihi batas pembelian {product.purchase_limit}'
             })
         
-        from .models import Investment
         existing_investments = Investment.objects.filter(
             user=user, 
             product=product
