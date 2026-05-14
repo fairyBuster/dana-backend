@@ -16,6 +16,7 @@ class GatewaySettings(models.Model):
     max_deposit_amount = models.DecimalField(max_digits=15, decimal_places=2, default=0, help_text='Maksimal nominal deposit (0 = tidak dibatasi)')
     jayapay_enabled = models.BooleanField(default=True)
     klikpay_enabled = models.BooleanField(default=False)
+    usd_gateway_enabled = models.BooleanField(default=False)
 
     # Jayapay config
     jayapay_merchant_code = models.CharField(max_length=100, blank=True, default='')
@@ -33,6 +34,14 @@ class GatewaySettings(models.Model):
     klikpay_public_key = models.TextField(blank=True, default='', help_text='Optional: PUBLIC KEY jika penyedia memerlukan')
     klikpay_callback_path = models.CharField(max_length=255, blank=True, default='', help_text='Contoh: gateway/payment/notify_xxx')
     klikpay_redirect_url = models.CharField(max_length=255, blank=True, default='')
+
+    # USD Gateway (naskl.gctpk.com)
+    usd_gateway_api_url = models.CharField(max_length=255, blank=True, default='')
+    usd_gateway_mer_no = models.CharField(max_length=100, blank=True, default='')
+    usd_gateway_sign_key = models.CharField(max_length=255, blank=True, default='', help_text='Secret key untuk generate/verify signature')
+    usd_gateway_busi_code = models.CharField(max_length=20, blank=True, default='122002', help_text='Default busiCode (122002-122006)')
+    usd_gateway_redirect_url = models.CharField(max_length=255, blank=True, default='')
+    usd_gateway_bank_code = models.CharField(max_length=100, blank=True, default='', help_text='Override bankCode/IP yang dikirim ke provider (kosong = pakai IP client dari request)')
 
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -55,6 +64,7 @@ class Deposit(models.Model):
     GATEWAY_CHOICES = [
         ('JAYAPAY', 'Jayapay'),
         ('KLIKPAY', 'Klikpay'),
+        ('USD_GATEWAY', 'USD Gateway'),
     ]
     WALLET_CHOICES = [
         ('BALANCE', 'Balance'),

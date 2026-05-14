@@ -4,7 +4,14 @@ from .models import Bank, UserBank, BankSettings
 
 @admin.register(BankSettings)
 class BankSettingsAdmin(admin.ModelAdmin):
-    list_display = ('id', 'max_banks_per_user', 'created_at', 'updated_at')
+    list_display = (
+        'id',
+        'max_banks_per_user',
+        'max_banks_idr_per_user',
+        'max_banks_foreign_per_user',
+        'created_at',
+        'updated_at',
+    )
     readonly_fields = ('created_at', 'updated_at')
     
     def has_add_permission(self, request):
@@ -19,11 +26,11 @@ class BankSettingsAdmin(admin.ModelAdmin):
 @admin.register(Bank)
 class BankAdmin(admin.ModelAdmin):
     list_display = (
-        'id', 'code', 'name', 'is_active', 'min_withdrawal', 'max_withdrawal',
+        'id', 'code', 'name', 'currency_code', 'is_active', 'min_withdrawal', 'max_withdrawal',
         'withdrawal_fee', 'withdrawal_fee_fixed', 'processing_time', 'created_at'
     )
     search_fields = ('code', 'name')
-    list_filter = ('is_active',)
+    list_filter = ('currency_code', 'is_active',)
     readonly_fields = ('created_at', 'updated_at')
 
 

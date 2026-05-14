@@ -5,12 +5,12 @@ from .models import GatewaySettings, Deposit
 @admin.register(GatewaySettings)
 class GatewaySettingsAdmin(admin.ModelAdmin):
     list_display = (
-        'default_wallet_type', 'app_domain', 'min_deposit_amount', 'max_deposit_amount', 'jayapay_enabled', 'klikpay_enabled', 'updated_at'
+        'default_wallet_type', 'app_domain', 'min_deposit_amount', 'max_deposit_amount', 'jayapay_enabled', 'klikpay_enabled', 'usd_gateway_enabled', 'updated_at'
     )
     readonly_fields = ('updated_at',)
     fieldsets = (
         ('Global', {
-            'fields': ('default_wallet_type', 'app_domain', 'min_deposit_amount', 'max_deposit_amount', 'jayapay_enabled', 'klikpay_enabled')
+            'fields': ('default_wallet_type', 'app_domain', 'min_deposit_amount', 'max_deposit_amount', 'jayapay_enabled', 'klikpay_enabled', 'usd_gateway_enabled')
         }),
         ('Jayapay', {
             'fields': (
@@ -34,6 +34,17 @@ class GatewaySettingsAdmin(admin.ModelAdmin):
                 'klikpay_redirect_url',
             ),
             'description': 'Konfigurasi Klikpay (API URL, merchant code, keys, callback path, redirect URL).'
+        }),
+        ('USD Gateway', {
+            'fields': (
+                'usd_gateway_api_url',
+                'usd_gateway_mer_no',
+                'usd_gateway_sign_key',
+                'usd_gateway_busi_code',
+                'usd_gateway_bank_code',
+                'usd_gateway_redirect_url',
+            ),
+            'description': 'Konfigurasi gateway USD (createOrder). Redirect URL digunakan sebagai pageUrl.',
         }),
     )
 

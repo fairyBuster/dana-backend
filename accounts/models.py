@@ -105,6 +105,28 @@ class GeneralSetting(models.Model):
         blank=True,
         help_text='Base64 Encrypted Password for VerifyNow (Message Central)'
     )
+    OTP_PROVIDER_CHOICES = [
+        ('AUTO', 'Auto (prioritas: VerifyNow → Fazpass → VerifyWay)'),
+        ('VERIFYNOW', 'VerifyNow (Message Central)'),
+        ('FAZPASS', 'Fazpass'),
+        ('VERIFYWAY', 'VerifyWay (Legacy)'),
+    ]
+    otp_provider = models.CharField(
+        max_length=20,
+        choices=OTP_PROVIDER_CHOICES,
+        default='AUTO',
+        help_text='Pilih provider OTP yang dipakai. Jika AUTO, sistem akan memilih berdasarkan credential yang tersedia.',
+    )
+    fazpass_merchant_key = models.CharField(
+        max_length=255,
+        blank=True,
+        help_text='Merchant key untuk Fazpass (Bearer token)'
+    )
+    fazpass_gateway_key = models.CharField(
+        max_length=255,
+        blank=True,
+        help_text='Gateway key untuk Fazpass OTP'
+    )
     # WhatsApp Number Check (Backup)
     whatsapp_check_enabled = models.BooleanField(
         default=False,
@@ -117,6 +139,26 @@ class GeneralSetting(models.Model):
     )
     require_withdraw_pin_on_register = models.BooleanField(default=False)
     require_withdraw_pin_on_purchase = models.BooleanField(default=False)
+
+    CURRENCY_CHOICES = [
+        ("IDR", "IDR (Rupiah)"),
+        ("USD", "USD (US Dollar)"),
+        ("EUR", "EUR (Euro)"),
+        ("SGD", "SGD (Singapore Dollar)"),
+        ("MYR", "MYR (Ringgit)"),
+    ]
+    currency_code = models.CharField(
+        max_length=10,
+        choices=CURRENCY_CHOICES,
+        default="IDR",
+        help_text="Pilih currency untuk format tampilan nominal (simbol, pemisah ribuan, pemisah desimal).",
+    )
+    currency_rate_to_idr = models.DecimalField(
+        max_digits=20,
+        decimal_places=6,
+        default=1,
+        help_text="Kurs untuk konversi ke Rupiah. Contoh: jika currency=USD dan 1 USD = 16000 IDR, isi 16000.",
+    )
     
     frontend_url = models.URLField(
         max_length=255,
@@ -313,9 +355,16 @@ class UserAddress(models.Model):
 
 
 class PhoneOTP(models.Model):
+    PROVIDER_CHOICES = [
+        ('VERIFYNOW', 'VerifyNow'),
+        ('VERIFYWAY', 'VerifyWay (Legacy)'),
+        ('FAZPASS', 'Fazpass'),
+    ]
+
     phone = models.CharField(max_length=20, unique=True)
     otp_code = models.CharField(max_length=6, blank=True, null=True)
     verification_id = models.CharField(max_length=100, blank=True, null=True)
+    provider = models.CharField(max_length=20, blank=True, null=True, choices=PROVIDER_CHOICES)
     created_at = models.DateTimeField(auto_now=True)  # Updated on every save (new OTP)
     verified = models.BooleanField(default=False)
     

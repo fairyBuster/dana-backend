@@ -4,12 +4,58 @@ from .models import AttendanceSettings
 
 
 class AttendanceSettingsAdminForm(forms.ModelForm):
+    MAX_RANK_FIELDS = 50
+
     rank_1 = forms.DecimalField(label='Rank 1 amount', required=False, min_value=0)
     rank_2 = forms.DecimalField(label='Rank 2 amount', required=False, min_value=0)
     rank_3 = forms.DecimalField(label='Rank 3 amount', required=False, min_value=0)
     rank_4 = forms.DecimalField(label='Rank 4 amount', required=False, min_value=0)
     rank_5 = forms.DecimalField(label='Rank 5 amount', required=False, min_value=0)
     rank_6 = forms.DecimalField(label='Rank 6 amount', required=False, min_value=0)
+    rank_7 = forms.DecimalField(label='Rank 7 amount', required=False, min_value=0)
+    rank_8 = forms.DecimalField(label='Rank 8 amount', required=False, min_value=0)
+    rank_9 = forms.DecimalField(label='Rank 9 amount', required=False, min_value=0)
+    rank_10 = forms.DecimalField(label='Rank 10 amount', required=False, min_value=0)
+    rank_11 = forms.DecimalField(label='Rank 11 amount', required=False, min_value=0)
+    rank_12 = forms.DecimalField(label='Rank 12 amount', required=False, min_value=0)
+    rank_13 = forms.DecimalField(label='Rank 13 amount', required=False, min_value=0)
+    rank_14 = forms.DecimalField(label='Rank 14 amount', required=False, min_value=0)
+    rank_15 = forms.DecimalField(label='Rank 15 amount', required=False, min_value=0)
+    rank_16 = forms.DecimalField(label='Rank 16 amount', required=False, min_value=0)
+    rank_17 = forms.DecimalField(label='Rank 17 amount', required=False, min_value=0)
+    rank_18 = forms.DecimalField(label='Rank 18 amount', required=False, min_value=0)
+    rank_19 = forms.DecimalField(label='Rank 19 amount', required=False, min_value=0)
+    rank_20 = forms.DecimalField(label='Rank 20 amount', required=False, min_value=0)
+    rank_21 = forms.DecimalField(label='Rank 21 amount', required=False, min_value=0)
+    rank_22 = forms.DecimalField(label='Rank 22 amount', required=False, min_value=0)
+    rank_23 = forms.DecimalField(label='Rank 23 amount', required=False, min_value=0)
+    rank_24 = forms.DecimalField(label='Rank 24 amount', required=False, min_value=0)
+    rank_25 = forms.DecimalField(label='Rank 25 amount', required=False, min_value=0)
+    rank_26 = forms.DecimalField(label='Rank 26 amount', required=False, min_value=0)
+    rank_27 = forms.DecimalField(label='Rank 27 amount', required=False, min_value=0)
+    rank_28 = forms.DecimalField(label='Rank 28 amount', required=False, min_value=0)
+    rank_29 = forms.DecimalField(label='Rank 29 amount', required=False, min_value=0)
+    rank_30 = forms.DecimalField(label='Rank 30 amount', required=False, min_value=0)
+    rank_31 = forms.DecimalField(label='Rank 31 amount', required=False, min_value=0)
+    rank_32 = forms.DecimalField(label='Rank 32 amount', required=False, min_value=0)
+    rank_33 = forms.DecimalField(label='Rank 33 amount', required=False, min_value=0)
+    rank_34 = forms.DecimalField(label='Rank 34 amount', required=False, min_value=0)
+    rank_35 = forms.DecimalField(label='Rank 35 amount', required=False, min_value=0)
+    rank_36 = forms.DecimalField(label='Rank 36 amount', required=False, min_value=0)
+    rank_37 = forms.DecimalField(label='Rank 37 amount', required=False, min_value=0)
+    rank_38 = forms.DecimalField(label='Rank 38 amount', required=False, min_value=0)
+    rank_39 = forms.DecimalField(label='Rank 39 amount', required=False, min_value=0)
+    rank_40 = forms.DecimalField(label='Rank 40 amount', required=False, min_value=0)
+    rank_41 = forms.DecimalField(label='Rank 41 amount', required=False, min_value=0)
+    rank_42 = forms.DecimalField(label='Rank 42 amount', required=False, min_value=0)
+    rank_43 = forms.DecimalField(label='Rank 43 amount', required=False, min_value=0)
+    rank_44 = forms.DecimalField(label='Rank 44 amount', required=False, min_value=0)
+    rank_45 = forms.DecimalField(label='Rank 45 amount', required=False, min_value=0)
+    rank_46 = forms.DecimalField(label='Rank 46 amount', required=False, min_value=0)
+    rank_47 = forms.DecimalField(label='Rank 47 amount', required=False, min_value=0)
+    rank_48 = forms.DecimalField(label='Rank 48 amount', required=False, min_value=0)
+    rank_49 = forms.DecimalField(label='Rank 49 amount', required=False, min_value=0)
+    rank_50 = forms.DecimalField(label='Rank 50 amount', required=False, min_value=0)
 
     # Daily sequence fields
     day_1 = forms.DecimalField(label='Day 1 Reward', required=False, min_value=0)
@@ -50,6 +96,33 @@ class AttendanceSettingsAdminForm(forms.ModelForm):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        rank_levels = []
+        try:
+            from accounts.models import RankLevel
+
+            rank_levels = list(RankLevel.objects.order_by("rank").values_list("rank", "title"))
+        except Exception:
+            rank_levels = []
+
+        rank_numbers = [int(r[0]) for r in rank_levels] if rank_levels else list(range(1, 7))
+        self._rank_numbers = rank_numbers
+
+        for i in range(1, self.MAX_RANK_FIELDS + 1):
+            field_name = f"rank_{i}"
+            if i not in rank_numbers:
+                if field_name in self.fields:
+                    self.fields.pop(field_name)
+                continue
+
+            title = None
+            for rn, rt in rank_levels:
+                if int(rn) == i:
+                    title = rt
+                    break
+            label = f"Rank {i} amount" if not title else f"Rank {i} ({title}) amount"
+            if field_name in self.fields:
+                self.fields[field_name].label = label
+
         cycle_days_raw = None
         if self.data:
             cycle_days_raw = (self.data.get('daily_cycle_days') or '').strip()
@@ -67,8 +140,8 @@ class AttendanceSettingsAdminForm(forms.ModelForm):
             cycle_days = 31
 
         rr = self.instance.rank_rewards or {}
-        for i in range(1, 7):
-            key = str(i)
+        for i in self._rank_numbers:
+            key = str(int(i))
             if key in rr:
                 try:
                     self.fields[f'rank_{i}'].initial = Decimal(str(rr[key]))
@@ -95,7 +168,8 @@ class AttendanceSettingsAdminForm(forms.ModelForm):
     def save(self, commit=True):
         instance = super().save(commit=False)
         rr = {}
-        for i in range(1, 7):
+        for i in getattr(self, "_rank_numbers", []):
+            i = int(i)
             val = self.cleaned_data.get(f'rank_{i}')
             if val is not None:
                 # Store as float to keep JSON simple

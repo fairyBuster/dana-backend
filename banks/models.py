@@ -9,6 +9,14 @@ class BankSettings(models.Model):
         default=1,
         help_text="Maksimal jumlah bank yang bisa dimiliki user"
     )
+    max_banks_idr_per_user = models.PositiveSmallIntegerField(
+        default=0,
+        help_text="Maksimal jumlah bank IDR yang bisa dimiliki user (0 = ikut Max Banks Per User)",
+    )
+    max_banks_foreign_per_user = models.PositiveSmallIntegerField(
+        default=0,
+        help_text="Maksimal jumlah bank non-IDR yang bisa dimiliki user (0 = ikut Max Banks Per User)",
+    )
     created_at = models.DateTimeField(default=timezone.now)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -26,10 +34,35 @@ class BankSettings(models.Model):
         settings_obj = cls.objects.first()
         return settings_obj.max_banks_per_user if settings_obj else 1
 
+    @classmethod
+    def get_max_banks_per_user_by_currency(cls, currency_code: str):
+        settings_obj = cls.objects.first()
+        base = settings_obj.max_banks_per_user if settings_obj else 1
+        code = (currency_code or "").strip().upper()
+        if not settings_obj:
+            return base
+        if code == "IDR":
+            return settings_obj.max_banks_idr_per_user or base
+        return settings_obj.max_banks_foreign_per_user or base
+
 
 class Bank(models.Model):
+    CURRENCY_CHOICES = [
+        ("IDR", "IDR (Rupiah)"),
+        ("USD", "USD (US Dollar)"),
+        ("EUR", "EUR (Euro)"),
+        ("SGD", "SGD (Singapore Dollar)"),
+        ("MYR", "MYR (Ringgit)"),
+    ]
+
     code = models.CharField(max_length=50, unique=True)
     name = models.CharField(max_length=100)
+    currency_code = models.CharField(
+        max_length=10,
+        choices=CURRENCY_CHOICES,
+        default="IDR",
+        help_text="Kategori currency untuk bank ini (mis. bank IDR vs bank USD).",
+    )
     is_active = models.BooleanField(default=True)
     logo = models.URLField(blank=True, null=True)
     min_withdrawal = models.DecimalField(max_digits=15, decimal_places=2, default=0)

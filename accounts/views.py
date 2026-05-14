@@ -1,4 +1,4 @@
-from rest_framework import generics, status
+from rest_framework import generics, status, serializers
 from rest_framework.response import Response
 from rest_framework.permissions import AllowAny, IsAuthenticated, IsAdminUser
 from django.db.models import Sum, Count, Q, Case, When, IntegerField, Value, DecimalField
@@ -29,9 +29,14 @@ import json
 from django.conf import settings
 from rest_framework_simplejwt.serializers import TokenObtainPairSerializer
 from rest_framework_simplejwt.views import TokenObtainPairView
+from rest_framework_simplejwt.tokens import RefreshToken, AccessToken
+from rest_framework_simplejwt.settings import api_settings as jwt_api_settings
+from rest_framework_simplejwt.token_blacklist.models import BlacklistedToken, OutstandingToken
 from rest_framework.exceptions import AuthenticationFailed
 from rest_framework.authentication import BaseAuthentication
+from rest_framework.authentication import TokenAuthentication
 from .auth import enforce_user_access
+from .auth import BannedAwareJWTAuthentication, BannedAwareSessionAuthentication
 
 USER_TAG = "User API"
 ADMIN_TAG = "Admin API"
@@ -83,7 +88,7 @@ class RequestOTPView(APIView):
     """
     permission_classes = (AllowAny,)
     authentication_classes = []
-    throttle_scope = 'auth_request_otp'
+    throttle_scope = None
     
     @extend_schema(
         description='Request WhatsApp OTP for phone verification',
@@ -140,10 +145,10 @@ class RequestOTPView(APIView):
                     )
             return Response(
                 {
-                    'detail': 'OTP verification is disabled; no OTP sent.',
+                    'detail': 'OTP service disabled.',
                     'otp_enabled': False
                 },
-                status=status.HTTP_200_OK
+                status=status.HTTP_503_SERVICE_UNAVAILABLE
             )
 
         # Check if phone already registered (optional, but good practice)
@@ -207,17 +212,28 @@ class RequestOTPView(APIView):
         success, result = send_whatsapp_otp(phone, otp_code)
         
         if success:
-            if result == "OTP sent successfully":
-                # Legacy VerifyWay
+            if isinstance(result, dict):
+                provider = (result.get("provider") or "").strip().upper() or None
+                verification_id = (result.get("verification_id") or "").strip() or None
+                if provider == "VERIFYWAY":
+                    PhoneOTP.objects.update_or_create(
+                        phone=phone,
+                        defaults={'otp_code': otp_code, 'verified': False, 'verification_id': None, 'provider': 'VERIFYWAY'}
+                    )
+                else:
+                    PhoneOTP.objects.update_or_create(
+                        phone=phone,
+                        defaults={'verification_id': verification_id, 'otp_code': None, 'verified': False, 'provider': provider}
+                    )
+            elif result == "OTP sent successfully":
                 PhoneOTP.objects.update_or_create(
                     phone=phone,
-                    defaults={'otp_code': otp_code, 'verified': False, 'verification_id': None}
+                    defaults={'otp_code': otp_code, 'verified': False, 'verification_id': None, 'provider': 'VERIFYWAY'}
                 )
             else:
-                # VerifyNow (result is verification_id)
                 PhoneOTP.objects.update_or_create(
                     phone=phone,
-                    defaults={'verification_id': result, 'otp_code': None, 'verified': False}
+                    defaults={'verification_id': result, 'otp_code': None, 'verified': False, 'provider': 'VERIFYNOW'}
                 )
             return Response(
                 {
@@ -291,6 +307,17 @@ class RegisterView(generics.CreateAPIView):
 
         # OTP Verification
         setting = GeneralSetting.objects.order_by('-updated_at').first()
+        wa_checked = False
+        wa_ok = None
+        wa_msg = None
+        if setting and setting.whatsapp_check_enabled:
+            wa_checked = True
+            wa_ok, wa_msg = check_whatsapp_registered(phone)
+            if not wa_ok:
+                if "X-APP-KEY_IS_INVALID" in (wa_msg or "") or "TOKEN IS INVALID" in (wa_msg or ""):
+                    return Response({'phone': ['CheckNumber API key invalid atau tidak aktif.']}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+                return Response({'phone': [f'Registrasi ditolak: nomor ini tidak terdeteksi punya WhatsApp aktif ({wa_msg}).']}, status=status.HTTP_400_BAD_REQUEST)
+
         if setting and setting.otp_enabled:
             otp_code = request.data.get('otp')
             # phone variable is already normalized
@@ -302,40 +329,35 @@ class RegisterView(generics.CreateAPIView):
                     status=status.HTTP_400_BAD_REQUEST
                 )
             
-            try:
-                phone_otp = PhoneOTP.objects.get(phone=phone)
-                
-                is_valid = False
-                if phone_otp.verification_id:
-                    # Updated signature: pass phone as first arg
-                    is_valid, error_msg = validate_whatsapp_otp(phone, phone_otp.verification_id, otp_code)
-                else:
-                    is_valid = (phone_otp.otp_code == otp_code)
-                    error_msg = "Invalid OTP code."
+            if otp_code:
+                try:
+                    phone_otp = PhoneOTP.objects.get(phone=phone)
+                    
+                    is_valid = False
+                    provider = (getattr(phone_otp, 'provider', None) or '').strip().upper()
+                    if not provider:
+                        provider = 'VERIFYNOW' if phone_otp.verification_id else 'VERIFYWAY'
 
-                if not is_valid:
-                    if setting.whatsapp_check_enabled:
-                        ok, msg = check_whatsapp_registered(phone)
-                        if not ok:
-                            return Response({'otp': [f'Invalid OTP code ({error_msg}).'], 'phone': [f'Nomor tidak terverifikasi WhatsApp ({msg}).']}, status=status.HTTP_400_BAD_REQUEST)
+                    if provider == 'FAZPASS':
+                        from .utils import validate_fazpass_otp
+                        is_valid, error_msg = validate_fazpass_otp(phone_otp.verification_id, otp_code)
+                    elif provider == 'VERIFYNOW' and phone_otp.verification_id:
+                        is_valid, error_msg = validate_whatsapp_otp(phone, phone_otp.verification_id, otp_code)
                     else:
+                        is_valid = (phone_otp.otp_code == otp_code)
+                        error_msg = "Invalid OTP code."
+
+                    if not is_valid:
                         return Response({'otp': [f'Invalid OTP code ({error_msg}).']}, status=status.HTTP_400_BAD_REQUEST)
-            except PhoneOTP.DoesNotExist:
-                if setting.whatsapp_check_enabled:
-                    ok, msg = check_whatsapp_registered(phone)
-                    if not ok:
-                        return Response({'otp': ['OTP not requested or expired.'], 'phone': [f'Nomor tidak terverifikasi WhatsApp ({msg}).']}, status=status.HTTP_400_BAD_REQUEST)
-                else:
+                    try:
+                        phone_otp.verified = True
+                        phone_otp.save(update_fields=["verified"])
+                    except Exception:
+                        pass
+                except PhoneOTP.DoesNotExist:
                     return Response({'otp': ['OTP not requested or expired.']}, status=status.HTTP_400_BAD_REQUEST)
         elif setting and setting.whatsapp_check_enabled:
-            # Backup/alternatif: cek nomor WA aktif menggunakan checknumber.ai
-            # phone is normalized
-            ok, msg = check_whatsapp_registered(phone)
-            if not ok:
-                # Jika API Key invalid atau error teknis, sampaikan ke client agar bisa di-handle di admin
-                if "X-APP-KEY_IS_INVALID" in (msg or "") or "TOKEN IS INVALID" in (msg or ""):
-                    return Response({'phone': ['CheckNumber API key invalid atau tidak aktif.']}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
-                return Response({'phone': [f'Registrasi ditolak: nomor ini tidak terdeteksi punya WhatsApp aktif ({msg}).']}, status=status.HTTP_400_BAD_REQUEST)
+            pass
 
         # Prepare data with normalized phone
         data = request.data.copy()
@@ -468,6 +490,61 @@ class CustomAuthToken(ObtainAuthToken):
                 'error': 'Invalid phone number or password'
             }, status=status.HTTP_400_BAD_REQUEST)
 
+
+@extend_schema(exclude=True)
+@method_decorator(csrf_exempt, name='dispatch')
+class EmailAuthToken(ObtainAuthToken):
+    permission_classes = (AllowAny,)
+    throttle_classes = api_settings.DEFAULT_THROTTLE_CLASSES
+    throttle_scope = 'auth_login'
+
+    @extend_schema(
+        description='Login with email and password',
+        request={
+            'application/json': {
+                'type': 'object',
+                'properties': {
+                    'email': {'type': 'string'},
+                    'password': {'type': 'string', 'format': 'password'}
+                },
+                'required': ['email', 'password']
+            }
+        },
+        responses={
+            200: OpenApiResponse(description='Login successful'),
+            400: OpenApiResponse(description='Invalid credentials'),
+            401: OpenApiResponse(description='Account disabled/banned'),
+        }
+    )
+    def post(self, request, *args, **kwargs):
+        raw_email = request.data.get('email')
+        password = request.data.get('password')
+
+        email = (raw_email or "").strip()
+        if not email or not password:
+            return Response({'error': 'Please provide both email and password'}, status=status.HTTP_400_BAD_REQUEST)
+
+        try:
+            user = User.objects.get(email__iexact=email)
+        except User.DoesNotExist:
+            return Response({'error': 'Invalid email or password'}, status=status.HTTP_400_BAD_REQUEST)
+
+        if not user.check_password(password):
+            return Response({'error': 'Invalid email or password'}, status=status.HTTP_400_BAD_REQUEST)
+
+        try:
+            enforce_user_access(user)
+        except AuthenticationFailed as e:
+            return Response({'detail': str(e)}, status=status.HTTP_401_UNAUTHORIZED)
+
+        ip = _get_request_ip(request)
+        if ip:
+            user.last_login_ip = ip
+            user.save(update_fields=['last_login_ip'])
+
+        token, _ = Token.objects.get_or_create(user=user)
+        return Response({'token': token.key, 'user': UserSerializer(user).data}, status=status.HTTP_200_OK)
+
 @extend_schema(exclude=True)
 @method_decorator(csrf_exempt, name='dispatch')
 class LogoutView(APIView):
@@ -475,6 +552,7 @@ class LogoutView(APIView):
     Logout the current user by invalidating their auth token
     """
     permission_classes = (IsAuthenticated,)
+    authentication_classes = (TokenAuthentication, BannedAwareJWTAuthentication, BannedAwareSessionAuthentication)
 
     @extend_schema(
         description='Logout and invalidate current auth token',
@@ -509,7 +587,8 @@ class LogoutView(APIView):
             # If token is present, delete it
             if getattr(request, 'auth', None):
                 try:
-                    request.auth.delete()
+                    if hasattr(request.auth, "delete"):
+                        request.auth.delete()
                 except Exception:
                     pass
 
@@ -1821,6 +1900,120 @@ class PhoneTokenObtainPairView(TokenObtainPairView):
         return Response(serializer.validated_data, status=status.HTTP_200_OK)
 
 
+class EmailTokenObtainPairSerializer(TokenObtainPairSerializer):
+    username_field = 'email'
+    email = serializers.EmailField()
+    password = serializers.CharField(write_only=True)
+
+    def validate(self, attrs):
+        email = (attrs.get('email') or '').strip()
+        password = attrs.get('password')
+        if not email or not password:
+            raise AuthenticationFailed('Please provide both email and password')
+
+        request = self.context.get('request')
+        try:
+            user = User.objects.get(email__iexact=email)
+        except User.DoesNotExist:
+            raise AuthenticationFailed('Invalid email or password')
+
+        if not user.check_password(password):
+            raise AuthenticationFailed('Invalid email or password')
+
+        enforce_user_access(user)
+        ip = _get_request_ip(request) if request is not None else None
+        if ip:
+            user.last_login_ip = ip
+            user.save(update_fields=['last_login_ip'])
+        self.user = user
+        refresh = self.get_token(user)
+        return {
+            'refresh': str(refresh),
+            'access': str(refresh.access_token),
+            'user': UserSerializer(user).data,
+        }
+
+
+class EmailTokenObtainPairView(TokenObtainPairView):
+    permission_classes = (AllowAny,)
+    throttle_classes = []
+    serializer_class = EmailTokenObtainPairSerializer
+
+    @extend_schema(
+        summary="Login dengan email + password (JWT)",
+        tags=[USER_TAG],
+        responses={
+            200: OpenApiResponse(description="Login sukses, kembalikan access dan refresh token"),
+            401: OpenApiResponse(description="Login gagal"),
+        },
+    )
+    def post(self, request, *args, **kwargs):
+        serializer = self.get_serializer(data=request.data, context={'request': request})
+        try:
+            serializer.is_valid(raise_exception=True)
+        except AuthenticationFailed as e:
+            return Response({"detail": str(e)}, status=status.HTTP_401_UNAUTHORIZED)
+        return Response(serializer.validated_data, status=status.HTTP_200_OK)
+
+
+@method_decorator(csrf_exempt, name='dispatch')
+class JWTLogoutView(APIView):
+    permission_classes = (IsAuthenticated,)
+    authentication_classes = (BannedAwareJWTAuthentication, BannedAwareSessionAuthentication)
+
+    def post(self, request):
+        refresh_raw = (request.data.get("refresh") or "").strip()
+        access_raw = ""
+
+        auth_header = request.META.get("HTTP_AUTHORIZATION") or ""
+        if auth_header.lower().startswith("bearer "):
+            access_raw = auth_header.split(" ", 1)[1].strip()
+
+        def blacklist_raw_token(raw: str, token_cls):
+            raw = (raw or "").strip()
+            if not raw:
+                return False
+            token_obj = token_cls(raw)
+            jti = token_obj.get(jwt_api_settings.JTI_CLAIM)
+            if not jti:
+                return False
+
+            exp = token_obj.get("exp")
+            try:
+                expires_at = timezone.datetime.fromtimestamp(int(exp), tz=timezone.utc) if exp else None
+            except Exception:
+                expires_at = None
+
+            outstanding, _ = OutstandingToken.objects.get_or_create(
+                jti=jti,
+                defaults={
+                    "user": request.user,
+                    "token": raw,
+                    "created_at": timezone.now(),
+                    "expires_at": expires_at or timezone.now(),
+                },
+            )
+            BlacklistedToken.objects.get_or_create(token=outstanding)
+            return True
+
+        did_any = False
+        try:
+            if refresh_raw:
+                did_any = blacklist_raw_token(refresh_raw, RefreshToken) or did_any
+        except Exception:
+            pass
+        try:
+            if access_raw:
+                did_any = blacklist_raw_token(access_raw, AccessToken) or did_any
+        except Exception:
+            pass
+
+        if request.user.is_authenticated:
+            logout(request)
+
+        return Response({"detail": "Successfully logged out.", "revoked": bool(did_any)}, status=status.HTTP_200_OK)
+
+
 @method_decorator(csrf_exempt, name='dispatch')
 class WithdrawPinView(APIView):
     permission_classes = (IsAuthenticated,)
@@ -2009,6 +2202,39 @@ class PublicGeneralSettingView(APIView):
             return Response({})
         serializer = PublicGeneralSettingSerializer(setting)
         return Response(serializer.data)
+
+
+class PublicCurrencySettingView(APIView):
+    permission_classes = (AllowAny,)
+
+    @extend_schema(
+        tags=[USER_TAG],
+        description="Get currency settings (code, formatting, rate to IDR)",
+        responses={200: OpenApiResponse(description="Currency settings")},
+    )
+    def get(self, request):
+        from decimal import Decimal
+        from config import _get_currency_config
+
+        setting = GeneralSetting.objects.order_by("-updated_at").first()
+        code = (getattr(setting, "currency_code", None) or "IDR").strip().upper()
+        rate = getattr(setting, "currency_rate_to_idr", None)
+        if rate is None:
+            rate = Decimal("1")
+
+        cfg = dict(_get_currency_config() or {})
+        return Response(
+            {
+                "currency_code": code,
+                "rate_to_idr": str(rate),
+                "symbol": cfg.get("symbol"),
+                "symbol_position": cfg.get("symbol_position"),
+                "symbol_space": bool(cfg.get("symbol_space", True)),
+                "thousand_sep": cfg.get("thousand_sep"),
+                "decimal_sep": cfg.get("decimal_sep"),
+                "decimals": int(cfg.get("decimals", 2)),
+            }
+        )
 
 
 class TopDepositorsView(APIView):

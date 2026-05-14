@@ -10,6 +10,9 @@ from drf_spectacular.utils import extend_schema, OpenApiParameter, OpenApiTypes,
 from decimal import Decimal, InvalidOperation
 import uuid
 import requests
+import hashlib
+import hmac
+import time as pytime
 
 from products.models import Transaction
 from products.serializers import TransactionSerializer
@@ -24,6 +27,27 @@ from datetime import datetime, time, timedelta
 
 def format_datetime(dt):
     return dt.strftime('%Y%m%d%H%M%S')
+
+
+def _get_client_ip(request):
+    xff = request.META.get("HTTP_X_FORWARDED_FOR")
+    if xff:
+        return xff.split(",")[0].strip()
+    return (request.META.get("REMOTE_ADDR") or "").strip()
+
+
+def _usd_gateway_sign(payload: dict, sign_key: str) -> str:
+    sign_key = (sign_key or "").strip()
+    items = []
+    for k in sorted(payload.keys()):
+        if k == "sign":
+            continue
+        v = payload.get(k)
+        if v is None or v == "":
+            continue
+        items.append(f"{k}={v}")
+    raw = "&".join(items)
+    return hmac.new(sign_key.encode("utf-8"), raw.encode("utf-8"), hashlib.sha256).hexdigest()
 
 
 class JayapayDepositInitiateView(APIView):
@@ -468,6 +492,258 @@ class KlikpayDepositCallbackView(APIView):
             return Response('SUCCESS')
 
 
+class UsdGatewayDepositInitiateView(APIView):
+    permission_classes = [permissions.IsAuthenticated]
+    throttle_scope = 'deposit_initiate'
+
+    @extend_schema(
+        summary="Inisiasi deposit USD via createOrder",
+        request={
+            "application/json": {
+                "type": "object",
+                "properties": {
+                    "amount": {"type": "string", "example": "10.00", "description": "Amount USD, 2 decimals"},
+                    "busi_code": {"type": "string", "example": "122006", "description": "Payment Type Code (122002-122006)"},
+                    "wallet_type": {"type": "string", "enum": ["BALANCE", "BALANCE_DEPOSIT"], "example": "BALANCE"},
+                },
+                "required": ["amount"],
+            }
+        },
+        responses={
+            200: {
+                "type": "object",
+                "properties": {
+                    "order_num": {"type": "string"},
+                    "payment_url": {"type": "string"},
+                },
+            },
+            400: {"description": "Permintaan tidak valid"},
+            502: {"description": "Gagal menghubungi gateway"},
+        },
+    )
+    def post(self, request):
+        gs = GatewaySettings.objects.order_by('-updated_at').first()
+        enabled = bool(gs and gs.usd_gateway_enabled)
+        api_url = (gs.usd_gateway_api_url or "").strip() if gs else ""
+        mer_no = (gs.usd_gateway_mer_no or "").strip() if gs else ""
+        sign_key = (gs.usd_gateway_sign_key or "").strip() if gs else ""
+        redirect_url = (gs.usd_gateway_redirect_url or "").strip() if gs else ""
+        app_domain = (gs.app_domain or "").strip() if gs else ""
+        min_deposit_amount = (gs.min_deposit_amount or Decimal('0')) if gs else Decimal('0')
+        max_deposit_amount = (gs.max_deposit_amount or Decimal('0')) if gs else Decimal('0')
+
+        if not enabled:
+            return Response({'detail': 'USD Gateway tidak aktif'}, status=status.HTTP_400_BAD_REQUEST)
+        if not api_url or not mer_no or not sign_key:
+            return Response({'detail': 'Konfigurasi USD Gateway belum lengkap'}, status=status.HTTP_400_BAD_REQUEST)
+        if not app_domain:
+            return Response({'detail': 'Konfigurasi domain untuk callback belum diisi'}, status=status.HTTP_400_BAD_REQUEST)
+        if not redirect_url:
+            return Response({'detail': 'Redirect URL belum diisi'}, status=status.HTTP_400_BAD_REQUEST)
+
+        wallet_type = (request.data.get('wallet_type') or gs.default_wallet_type or 'BALANCE')
+        if wallet_type not in ('BALANCE', 'BALANCE_DEPOSIT'):
+            return Response({'detail': 'wallet_type tidak valid'}, status=status.HTTP_400_BAD_REQUEST)
+
+        amount_raw = request.data.get('amount')
+        try:
+            amount = Decimal(str(amount_raw)).quantize(Decimal("0.01"))
+            if amount <= 0:
+                raise InvalidOperation()
+        except Exception:
+            return Response({'detail': 'amount tidak valid'}, status=status.HTTP_400_BAD_REQUEST)
+
+        if min_deposit_amount and min_deposit_amount > 0 and amount < min_deposit_amount:
+            return Response({'detail': f'Minimal deposit adalah {min_deposit_amount}'}, status=status.HTTP_400_BAD_REQUEST)
+        if max_deposit_amount and max_deposit_amount > 0 and amount > max_deposit_amount:
+            return Response({'detail': f'Maksimal deposit adalah {max_deposit_amount}'}, status=status.HTTP_400_BAD_REQUEST)
+
+        busi_code = (request.data.get("busi_code") or (gs.usd_gateway_busi_code if gs else "") or "122002").strip()
+        if busi_code not in {"122002", "122003", "122004", "122005", "122006"}:
+            return Response({'detail': 'busi_code tidak valid'}, status=status.HTTP_400_BAD_REQUEST)
+
+        user = request.user
+        email = (getattr(user, "email", "") or "").strip() or f"user{user.id}@example.com"
+
+        order_num = f"DEP-{timezone.localtime(timezone.now(), ZoneInfo('Asia/Jakarta')).strftime('%Y%m%d%H%M%S')}-{uuid.uuid4().hex[:6].upper()}"
+
+        trx = Transaction.objects.create(
+            user=user,
+            product=None,
+            type='DEPOSIT',
+            amount=amount,
+            description=f'Deposit USD Gateway ({wallet_type})',
+            status='PENDING',
+            wallet_type=wallet_type,
+            trx_id=order_num,
+        )
+
+        notify_url = f"https://{app_domain}/api/deposits/usd/callback/"
+        timestamp_ms = str(int(pytime.time() * 1000))
+
+        name = (user.full_name or user.username or "USER").strip()
+        name_letters = "".join([c for c in name if c.isalpha() or c.isspace()]).strip() or "USER"
+        phone_digits = "".join([c for c in (getattr(user, "phone", "") or "") if c.isdigit()]) or "0000000000"
+        bank_code_override = (request.data.get("bank_code") or request.data.get("bankCode") or "").strip()
+        client_ip = _get_client_ip(request) or "127.0.0.1"
+        bank_code = (bank_code_override or (gs.usd_gateway_bank_code if gs else "") or "").strip() or client_ip
+
+        payload = {
+            "bankCode": bank_code,
+            "merNo": mer_no,
+            "merOrderNo": order_num,
+            "name": name_letters,
+            "email": email,
+            "phone": phone_digits,
+            "orderAmount": f"{amount:.2f}",
+            "currency": "USD",
+            "busiCode": busi_code,
+            "pageUrl": redirect_url,
+            "notifyUrl": notify_url,
+            "timestamp": timestamp_ms,
+        }
+        payload["sign"] = _usd_gateway_sign(payload, sign_key)
+
+        dep = Deposit.objects.create(
+            user=user,
+            gateway='USD_GATEWAY',
+            order_num=order_num,
+            amount=amount,
+            wallet_type=wallet_type,
+            status='PENDING',
+            transaction=trx,
+            request_params=payload,
+        )
+
+        try:
+            resp = requests.post(api_url, json=payload, timeout=30)
+            data = resp.json() if resp.content else {}
+        except Exception as e:
+            trx.status = 'FAILED'
+            trx.save(update_fields=['status'])
+            dep.response_payload = {'error': str(e)}
+            dep.status = 'FAILED'
+            dep.save(update_fields=['response_payload', 'status'])
+            return Response({'detail': f'Gagal menghubungi gateway: {str(e)}'}, status=status.HTTP_502_BAD_GATEWAY)
+
+        dep.response_payload = data
+        dep.save(update_fields=['response_payload'])
+
+        code = str(data.get("code") or "").strip()
+        success = code == "200" or code == 200 or data.get("status") is True
+        pay_url = ""
+        if isinstance(data.get("data"), dict):
+            pay_url = data["data"].get("payUrl") or data["data"].get("pay_url") or data["data"].get("url") or ""
+        pay_url = pay_url or data.get("payUrl") or data.get("url") or ""
+
+        if success:
+            if pay_url:
+                dep.payment_url = pay_url
+                dep.save(update_fields=['payment_url'])
+            return Response({'order_num': order_num, 'payment_url': pay_url}, status=status.HTTP_200_OK)
+
+        trx.status = 'FAILED'
+        trx.save(update_fields=['status'])
+        dep.status = 'FAILED'
+        dep.save(update_fields=['status'])
+        return Response({'detail': data.get("msg") or data.get("message") or 'Pembayaran gagal'}, status=status.HTTP_400_BAD_REQUEST)
+
+
+class UsdGatewayDepositCallbackView(APIView):
+    permission_classes = [permissions.AllowAny]
+    throttle_scope = 'gateway_callback'
+
+    def post(self, request):
+        gs = GatewaySettings.objects.order_by('-updated_at').first()
+        sign_key = (gs.usd_gateway_sign_key or "").strip() if gs else ""
+        payload = request.data if isinstance(request.data, dict) else {}
+
+        order_num = payload.get("merOrderNo") or payload.get("mer_order_no") or payload.get("orderNum") or payload.get("order_no")
+        if not order_num:
+            return Response('SUCCESS')
+
+        mer_no = str(payload.get("merNo") or payload.get("mer_no") or "").strip()
+        configured_mer_no = (gs.usd_gateway_mer_no or "").strip() if gs else ""
+        if configured_mer_no and mer_no and mer_no != configured_mer_no:
+            return Response('SUCCESS')
+
+        signature_valid = True
+        provided_sign = str(payload.get("sign") or "").strip()
+        if sign_key and provided_sign:
+            expected = _usd_gateway_sign(payload, sign_key)
+            if expected.lower() != provided_sign.lower():
+                signature_valid = False
+
+        try:
+            trx = Transaction.objects.get(trx_id=order_num)
+        except Transaction.DoesNotExist:
+            return Response('SUCCESS')
+
+        try:
+            dep = Deposit.objects.get(order_num=order_num)
+            callback_payload = dict(payload)
+            callback_payload["_signature_valid"] = signature_valid
+            dep.callback_payload = callback_payload
+            dep.callback_at = timezone.now()
+            dep.save(update_fields=['callback_payload', 'callback_at'])
+        except Deposit.DoesNotExist:
+            dep = None
+
+        if trx.status == 'COMPLETED':
+            return Response('SUCCESS')
+
+        if not signature_valid:
+            return Response('SUCCESS')
+
+        try:
+            status_int = int(payload.get("status"))
+        except Exception:
+            status_int = None
+
+        order_amount_raw = payload.get("orderAmount") or payload.get("order_amount") or payload.get("amount")
+        amount_ok = True
+        if order_amount_raw is not None and str(order_amount_raw).strip() != "":
+            try:
+                paid_amount = Decimal(str(order_amount_raw)).quantize(Decimal("0.01"))
+                amount_ok = paid_amount == trx.amount
+            except Exception:
+                amount_ok = False
+
+        is_success = status_int == 7
+        is_failed = status_int in {2, 8}
+
+        if is_success and amount_ok:
+            user = trx.user
+            wallet_field = 'balance' if trx.wallet_type == 'BALANCE' else 'balance_deposit'
+            with db_transaction.atomic():
+                current_balance = getattr(user, wallet_field)
+                setattr(user, wallet_field, current_balance + trx.amount)
+                user.save(update_fields=[wallet_field])
+                trx.status = 'COMPLETED'
+                trx.save(update_fields=['status'])
+                if dep:
+                    dep.status = 'COMPLETED'
+                    dep.save(update_fields=['status'])
+            return Response('SUCCESS')
+
+        if is_success and not amount_ok and trx.status in ('PENDING', 'PROCESSING'):
+            trx.status = 'FAILED'
+            trx.description = (trx.description or '') + " [Amount mismatch]"
+            trx.save(update_fields=['status', 'description'])
+            if dep:
+                dep.status = 'FAILED'
+                dep.save(update_fields=['status'])
+            return Response('SUCCESS')
+
+        if is_failed and trx.status in ('PENDING', 'PROCESSING'):
+            trx.status = 'FAILED'
+            trx.save(update_fields=['status'])
+            if dep:
+                dep.status = 'FAILED'
+                dep.save(update_fields=['status'])
+        return Response('SUCCESS')
+
+
 class DepositTransactionsListView(APIView):
     permission_classes = [permissions.IsAuthenticated]
     throttle_scope = 'transactions'
@@ -479,7 +755,7 @@ class DepositTransactionsListView(APIView):
             OpenApiParameter(name='wallet_type', type=str, description='Filter wallet (BALANCE/BALANCE_DEPOSIT)'),
             OpenApiParameter(name='start_date', type=str, description='Tanggal mulai (YYYY-MM-DD)'),
             OpenApiParameter(name='end_date', type=str, description='Tanggal akhir (YYYY-MM-DD)'),
-            OpenApiParameter(name='gateway', type=str, description='Filter gateway (JAYAPAY/KLIKPAY)'),
+            OpenApiParameter(name='gateway', type=str, description='Filter gateway (JAYAPAY/KLIKPAY/USD_GATEWAY)'),
             OpenApiParameter(name='order_num', type=str, description='Filter berdasarkan nomor order'),
             OpenApiParameter(name='page', type=int, description='A page number within the paginated result set.'),
         ],

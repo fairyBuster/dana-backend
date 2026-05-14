@@ -8,6 +8,7 @@ from django.utils import timezone
 from datetime import datetime, timedelta
 from .models import Product, Transaction, Investment, ProfitHolidaySettings
 from .forms import ProductAdminForm
+from config import format_currency
 
 # Custom admin filters for investment tracking
 class InvestmentStatusFilter(admin.SimpleListFilter):
@@ -197,7 +198,7 @@ class ProductAdmin(admin.ModelAdmin):
     )
     
     def price_display(self, obj):
-        return 'Rp {:,.2f}'.format(obj.price)
+        return format_currency(obj.price)
     price_display.short_description = 'Price'
     
     def stock_display(self, obj):
@@ -220,14 +221,18 @@ class ProductAdmin(admin.ModelAdmin):
             return self._format_percent(obj.profit_rate)
         if obj.profit_type == 'random':
             try:
-                min_val = float(getattr(obj, 'profit_random_min', 0) or 0)
-                max_val = float(getattr(obj, 'profit_random_max', 0) or 0)
+                from decimal import Decimal
+                min_val = Decimal(str(getattr(obj, 'profit_random_min', 0) or 0))
+                max_val = Decimal(str(getattr(obj, 'profit_random_max', 0) or 0))
                 if min_val > 0 and max_val >= min_val:
-                    return 'Rp {:,.0f} – Rp {:,.0f}'.format(min_val, max_val)
+                    return '{} – {}'.format(
+                        format_currency(min_val),
+                        format_currency(max_val),
+                    )
             except Exception:
                 pass
-            return 'Rp (range tidak valid)'
-        return 'Rp {:,.0f}'.format(float(obj.profit_rate))
+            return '(range tidak valid)'
+        return format_currency(obj.profit_rate)
     profit_display.short_description = 'Profit Rate'
     
     def status_display(self, obj):
@@ -272,8 +277,9 @@ class ProductAdmin(admin.ModelAdmin):
         cashback_amount = obj.calculate_cashback(obj.price)
         return format_html(
             '<div><strong>{}</strong></div>'
-            '<div style="color: #28a745; font-size: 0.9em;">Rp {}</div>',
-            self._format_percent(obj.cashback_percentage), f"{float(cashback_amount):,.0f}"
+            '<div style="color: #28a745; font-size: 0.9em;">{}</div>',
+            self._format_percent(obj.cashback_percentage),
+            format_currency(cashback_amount)
         )
     cashback_display.short_description = 'Cashback'
 
@@ -343,7 +349,7 @@ class TransactionAdmin(admin.ModelAdmin):
             color = '#dc3545'  # Red for debit
             prefix = '-'
         
-        amount = '{} Rp {:,.2f}'.format(prefix, obj.amount)
+        amount = format_currency(obj.amount, sign=prefix)
         return format_html('<span style="color: {color}; font-weight: bold;">{amount}</span>', 
                          color=color, amount=amount)
     amount_display.short_description = 'Amount'
@@ -524,16 +530,19 @@ class InvestmentAdmin(admin.ModelAdmin):
         remaining = obj.remaining_profit
         
         return format_html(
-            '<div><strong>Daily:</strong> Rp {}</div>'
-            '<div><strong>Total:</strong> Rp {}</div>'
-            '<div><strong>Claimed:</strong> <span style="color: green;">Rp {}</span></div>'
-            '<div><strong>Remaining:</strong> <span style="color: blue;">Rp {}</span></div>',
-            '{:,.2f}'.format(daily), '{:,.2f}'.format(total), '{:,.2f}'.format(claimed), '{:,.2f}'.format(remaining)
+            '<div><strong>Daily:</strong> {}</div>'
+            '<div><strong>Total:</strong> {}</div>'
+            '<div><strong>Claimed:</strong> <span style="color: green;">{}</span></div>'
+            '<div><strong>Remaining:</strong> <span style="color: blue;">{}</span></div>',
+            format_currency(daily),
+            format_currency(total),
+            format_currency(claimed),
+            format_currency(remaining),
         )
     profit_display.short_description = 'Profit Details'
     
     def total_amount_display(self, obj):
-        return format_html('<strong>Rp {}</strong>', '{:,.2f}'.format(obj.total_amount))
+        return format_html('<strong>{}</strong>', format_currency(obj.total_amount))
     total_amount_display.short_description = 'Investment Amount'
     
     def remaining_days_display(self, obj):
@@ -566,7 +575,7 @@ class InvestmentAdmin(admin.ModelAdmin):
 
         # Last claim info
         last_claim_text = 'Never' if not obj.last_claim_time else obj.last_claim_time.strftime('%m/%d')
-        last_amount_text = f"Rp {'{:,.2f}'.format(last_claim_amount)}" if last_claim_amount > 0 else 'N/A'
+        last_amount_text = format_currency(last_claim_amount) if last_claim_amount > 0 else 'N/A'
 
         # Claim status
         can_claim_today = obj.can_claim_today() if obj.status == 'ACTIVE' else False
@@ -586,12 +595,12 @@ class InvestmentAdmin(admin.ModelAdmin):
 
         return format_html(
             '<div><strong>{}/{}</strong> <span style="color: {}">({}%)</span></div>'
-            '<div style="font-size: 11px;">Total: <strong>Rp {}</strong></div>'
+            '<div style="font-size: 11px;">Total: <strong>{}</strong></div>'
             '<div style="font-size: 11px;">Last: {} ({})</div>'
             '<div style="font-size: 11px; color: {};">{}</div>',
             claims_count, total_days,
-            color, int(claim_percentage),
-            '{:,.2f}'.format(total_claimed),
+            color, '{:.1f}'.format(claim_percentage),
+            format_currency(total_claimed),
             last_claim_text, last_amount_text,
             claim_color, claim_status
         )
@@ -602,6 +611,7 @@ class InvestmentAdmin(admin.ModelAdmin):
         claimed_count = obj.claims_count
         total_days = obj.duration_days or 0
         progress_percentage = min((claimed_count / total_days * 100), 100) if total_days > 0 else 0
+        width_percentage = int(progress_percentage)
 
         # Progress bar color
         if progress_percentage >= 90:
@@ -618,7 +628,7 @@ class InvestmentAdmin(admin.ModelAdmin):
             'line-height: 20px; font-size: 11px; font-weight: bold; color: white; text-shadow: 1px 1px 1px rgba(0,0,0,0.5);">{}</span>'
             '</div></div>'
             '<div style="font-size: 12px; margin-top: 2px; font-weight: bold; text-align: center;">{}/{}</div>',
-            int(progress_percentage), bar_color, f'{int(progress_percentage)}%', claimed_count, total_days
+            width_percentage, bar_color, '{:.1f}%'.format(progress_percentage), claimed_count, total_days
         )
     progress_display.short_description = 'Progress'
     
@@ -659,9 +669,11 @@ class InvestmentAdmin(admin.ModelAdmin):
         # Calculate ROI and performance metrics
         if obj.total_amount <= 0:
             return format_html('<span style="color: gray;">N/A</span>')
-        
-        roi_percentage = float(obj.total_claimed_profit / obj.total_amount) * 100
-        potential_roi = float(obj.total_potential_profit / obj.total_amount) * 100
+
+        from decimal import Decimal
+        base = Decimal(str(obj.total_amount or 0))
+        roi_percentage = Decimal("0") if base <= 0 else (Decimal(str(obj.total_claimed_profit or 0)) / base) * Decimal("100")
+        potential_roi = Decimal("0") if base <= 0 else (Decimal(str(obj.total_potential_profit or 0)) / base) * Decimal("100")
         
         # Performance rating
         if roi_percentage >= potential_roi * 0.8:
@@ -682,11 +694,11 @@ class InvestmentAdmin(admin.ModelAdmin):
         
         return format_html(
             '<div><strong>ROI:</strong> <span style="color: {}; font-weight: bold;">{}%</span></div>'
-            '<div><strong>Claimed:</strong> Rp {}</div>'
+            '<div><strong>Claimed:</strong> {}</div>'
             '<div style="color: {};">{}</div>',
             'green' if roi_percentage > 0 else 'red',
-            '{:.1f}'.format(roi_percentage),
-            '{:,.0f}'.format(float(obj.total_claimed_profit)),
+            str(roi_percentage.quantize(Decimal("0.1"))),
+            format_currency(obj.total_claimed_profit),
             rating_color,
             rating
         )
@@ -739,10 +751,10 @@ class InvestmentAdmin(admin.ModelAdmin):
             writer.writerow([
                 investment.user.phone,
                 investment.product.name,
-                'Rp {:,.2f}'.format(investment.total_amount),
+                format_currency(investment.total_amount),
                 investment.status,
                 days_active,
-                'Rp {:,.2f}'.format(investment.total_claimed_profit),
+                format_currency(investment.total_claimed_profit),
                 '{:.1f}%'.format(claim_percentage),
                 '{:.1f}%'.format(roi),
                 investment.remaining_days,

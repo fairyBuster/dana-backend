@@ -77,6 +77,17 @@ class AttendanceSettingsAdmin(admin.ModelAdmin):
         reward_type = self._resolve_reward_type(request, obj)
 
         daily_fields = ('daily_cycle_days',) + tuple(f'day_{i}' for i in range(1, cycle_days + 1))
+        rank_levels = []
+        try:
+            from accounts.models import RankLevel
+
+            rank_levels = list(RankLevel.objects.order_by("rank").values_list("rank", flat=True))
+        except Exception:
+            rank_levels = []
+        if not rank_levels:
+            rank_levels = list(range(1, 7))
+        max_rank_fields = getattr(AttendanceSettingsAdminForm, "MAX_RANK_FIELDS", 50)
+        rank_fields = tuple(f"rank_{int(r)}" for r in rank_levels if int(r) <= int(max_rank_fields))
 
         if reward_type == 'daily':
             bonus_fields = ('consecutive_bonus_enabled', 'bonus_claim_separate_enabled', 'bonus_7_days')
@@ -101,8 +112,8 @@ class AttendanceSettingsAdmin(admin.ModelAdmin):
                 'fields': ('fixed_amount', 'min_amount', 'max_amount')
             }),
             ('Rank Rewards (tanpa JSON)', {
-                'fields': ('rank_1', 'rank_2', 'rank_3', 'rank_4', 'rank_5', 'rank_6'),
-                'description': 'Isi nominal untuk rank 1–6. Tidak perlu JSON.'
+                'fields': rank_fields,
+                'description': 'Isi nominal untuk setiap rank yang tersedia. Tidak perlu JSON.'
             }),
             ('Daily Rewards (Cycle)', {
                 'fields': daily_fields,

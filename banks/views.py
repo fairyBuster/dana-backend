@@ -1,7 +1,7 @@
 from rest_framework.views import APIView
 from rest_framework.response import Response
 from rest_framework import status, permissions
-from drf_spectacular.utils import extend_schema, OpenApiResponse
+from drf_spectacular.utils import extend_schema, OpenApiResponse, OpenApiParameter
 
 from .models import Bank, UserBank
 from .serializers import BankSerializer, UserBankSerializer, UserBankListSerializer
@@ -14,10 +14,22 @@ class BanksListView(APIView):
     @extend_schema(
         tags=["User API"],
         description="List bank aktif untuk keperluan withdraw",
+        parameters=[
+            OpenApiParameter(
+                name="currency_code",
+                type=str,
+                required=False,
+                description="Filter kategori currency bank (IDR/USD/EUR/SGD/MYR)",
+            )
+        ],
         responses={200: OpenApiResponse(response=BankSerializer(many=True))},
     )
     def get(self, request):
-        banks = Bank.objects.filter(is_active=True).order_by('name')
+        currency_code = (request.query_params.get("currency_code") or "").strip().upper()
+        banks = Bank.objects.filter(is_active=True)
+        if currency_code:
+            banks = banks.filter(currency_code=currency_code)
+        banks = banks.order_by('name')
         ser = BankSerializer(banks, many=True)
         return Response(ser.data)
 

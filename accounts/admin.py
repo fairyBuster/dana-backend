@@ -14,6 +14,7 @@ from .models import User, GeneralSetting, RankLevel, UserAddress, PhoneOTP, Admi
 import base64
 import json
 from django.conf import settings
+from config import format_currency
 
 
 class UserAdminForm(UserChangeForm):
@@ -42,9 +43,11 @@ class PhoneOTPAdmin(admin.ModelAdmin):
     otp_display.short_description = 'OTP Code / Verification ID'
 
     def source_display(self, obj):
+        if getattr(obj, 'provider', None):
+            return obj.provider
         if obj.verification_id:
-            return "VerifyNow"
-        return "VerifyWay (Legacy)"
+            return "VERIFYNOW"
+        return "VERIFYWAY"
     source_display.short_description = 'Provider'
 
 
@@ -118,7 +121,7 @@ class UserAdmin(BaseUserAdmin):
         url = reverse('admin:accounts_user_modify_balance', args=[obj.id, 'balance'])
         return format_html(
             '{} <a href="{}">[Edit]</a>',
-            obj.balance,
+            format_currency(obj.balance),
             url
         )
     balance_display.short_description = 'Balance'
@@ -127,7 +130,7 @@ class UserAdmin(BaseUserAdmin):
         url = reverse('admin:accounts_user_modify_balance', args=[obj.id, 'balance_deposit'])
         return format_html(
             '{} <a href="{}">[Edit]</a>',
-            obj.balance_deposit,
+            format_currency(obj.balance_deposit),
             url
         )
     balance_deposit_display.short_description = 'Balance Deposit'
@@ -433,12 +436,15 @@ class UserAdmin(BaseUserAdmin):
 class GeneralSettingAdmin(admin.ModelAdmin):
     list_display = (
         'referral_code_case', 'referral_code_length', 'exclude_similar_chars',
-        'referral_code_pattern', 'referral_daily_invite_limit', 'auto_login_on_register', 'registration_bonus_enabled', 'registration_bonus_amount', 'registration_bonus_wallet', 'rank_basis', 'rank_count_levels_upto', 'frontend_url', 'updated_at'
+        'referral_code_pattern', 'referral_daily_invite_limit', 'auto_login_on_register', 'registration_bonus_enabled', 'registration_bonus_amount', 'registration_bonus_wallet', 'currency_code', 'rank_basis', 'rank_count_levels_upto', 'frontend_url', 'updated_at'
     )
     readonly_fields = ('created_at', 'updated_at')
     fieldsets = (
         ('General', {
             'fields': ('frontend_url',)
+        }),
+        ('Currency', {
+            'fields': ('currency_code', 'currency_rate_to_idr'),
         }),
         ('Referral Code', {
             'fields': ('referral_code_case', 'referral_code_length', 'exclude_similar_chars', 'referral_code_pattern', 'referral_daily_invite_limit')
@@ -447,7 +453,7 @@ class GeneralSettingAdmin(admin.ModelAdmin):
             'fields': ('auto_login_on_register', 'registration_bonus_enabled', 'registration_bonus_amount', 'registration_bonus_wallet', 'require_withdraw_pin_on_register', 'require_withdraw_pin_on_purchase')
         }),
         ('WhatsApp OTP', {
-            'fields': ('otp_enabled', 'verifynow_customer_id', 'verifynow_api_key', 'verifyway_api_key'),
+            'fields': ('otp_enabled', 'otp_provider', 'verifynow_customer_id', 'verifynow_api_key', 'fazpass_merchant_key', 'fazpass_gateway_key', 'verifyway_api_key'),
             'description': 'Konfigurasi OTP via WhatsApp (VerifyNow atau Legacy VerifyWay). Jika VerifyNow credentials diisi, sistem akan memprioritaskannya.'
         }),
         ('WhatsApp Number Check (Backup)', {

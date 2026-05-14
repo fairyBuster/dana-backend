@@ -4,6 +4,8 @@ from django.conf import settings
 from rest_framework.exceptions import AuthenticationFailed
 from rest_framework_simplejwt.authentication import JWTAuthentication
 from rest_framework.authentication import SessionAuthentication
+from rest_framework_simplejwt.settings import api_settings as jwt_api_settings
+from rest_framework_simplejwt.token_blacklist.models import BlacklistedToken, OutstandingToken
 
 User = get_user_model()
 
@@ -31,6 +33,19 @@ class BannedAwareJWTAuthentication(JWTAuthentication):
             return None
         user, validated_token = result
         enforce_user_access(user)
+        try:
+            jti = validated_token.get(jwt_api_settings.JTI_CLAIM)
+        except Exception:
+            jti = None
+        if jti:
+            try:
+                outstanding = OutstandingToken.objects.filter(jti=jti).only("id").first()
+                if outstanding and BlacklistedToken.objects.filter(token=outstanding).exists():
+                    raise AuthenticationFailed("Token has been revoked")
+            except AuthenticationFailed:
+                raise
+            except Exception:
+                pass
         return user, validated_token
 
 

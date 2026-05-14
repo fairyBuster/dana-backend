@@ -1,5 +1,5 @@
 {% extends "admin/change_list.html" %}
-{% load admin_urls static %}
+{% load admin_urls static product_tags %}
 
 {% block content_title %}
     {{ block.super }}
@@ -23,8 +23,8 @@
             <div style="background: white; padding: 15px; border-radius: 6px; border-left: 4px solid #28a745;">
                 <h4 style="margin: 0 0 10px 0; color: #28a745; font-size: 14px;">💰 Financial Overview</h4>
                 <div style="font-size: 12px; line-height: 1.4;">
-                    <div><strong>Total Invested:</strong> Rp {{ summary.total_invested|floatformat:0|floatformat:"," }}</div>
-                    <div><strong>Total Claimed:</strong> Rp {{ summary.total_claimed|floatformat:0|floatformat:"," }}</div>
+                    <div><strong>Total Invested:</strong> {{ summary.total_invested|format_currency }}</div>
+                    <div><strong>Total Claimed:</strong> {{ summary.total_claimed|format_currency }}</div>
                     <div style="color: #007bff;"><strong>Claim Rate:</strong> {{ summary.claim_rate }}%</div>
                 </div>
             </div>

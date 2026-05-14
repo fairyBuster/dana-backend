@@ -6,6 +6,7 @@ import uuid
 import logging
 from decimal import Decimal
 from zoneinfo import ZoneInfo
+from config import format_currency
 
 logger = logging.getLogger(__name__)
 
@@ -70,7 +71,7 @@ class Command(BaseCommand):
                     if not quiet:
                         self.stdout.write(
                             f"✅ Would process: {investment.user.phone} - {investment.product.name} "
-                            f"(Profit: Rp {daily_profit:,.2f})"
+                            f"(Profit: {format_currency(daily_profit)})"
                         )
                     processed_count += 1
                     continue
@@ -212,11 +213,11 @@ class Command(BaseCommand):
                     if not quiet:
                         self.stdout.write(
                             f"✅ Processed: {user.phone} - {investment.product.name} "
-                            f"(Profit: Rp {daily_profit:,.2f})"
+                            f"(Profit: {format_currency(daily_profit)})"
                         )
                     
                     # Log successful processing
-                    logger.info(f"Processed automatic profit: {user.phone} - {investment.product.name} - Rp {daily_profit:,.2f}")
+                    logger.info(f"Processed automatic profit: {user.phone} - {investment.product.name} - {format_currency(daily_profit)}")
                     
             except Exception as e:
                 error_count += 1

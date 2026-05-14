@@ -475,22 +475,117 @@ def validate_whatsapp_otp(phone, verification_id, code):
     except Exception as e:
         return False, str(e)
 
+def _fazpass_normalize_phone(phone: str) -> str:
+    normalized = normalize_phone(phone)
+    return normalized.replace("+", "").strip()
+
+
+def _send_fazpass_otp(phone: str, merchant_key: str, gateway_key: str):
+    url = "https://api.fazpass.com/v1/otp/request"
+    headers = {
+        "Authorization": f"Bearer {merchant_key}",
+        "Content-Type": "application/json",
+        "Accept": "application/json",
+    }
+    payload = {
+        "phone": _fazpass_normalize_phone(phone),
+        "gateway_key": gateway_key,
+    }
+
+    try:
+        resp = requests.post(url, json=payload, headers=headers, timeout=15)
+        try:
+            data = resp.json()
+        except Exception:
+            return False, f"Fazpass invalid JSON response (HTTP {resp.status_code})"
+
+        if resp.status_code == 200 and data.get("status") is True:
+            otp_id = (data.get("data") or {}).get("id")
+            if otp_id:
+                return True, otp_id
+            return False, "Fazpass response missing otp id"
+
+        msg = data.get("message") or data.get("errorMessage") or f"Fazpass request failed (HTTP {resp.status_code})"
+        return False, msg
+    except Exception as e:
+        return False, str(e)
+
+
+def validate_fazpass_otp(otp_id: str, code: str):
+    settings_obj = GeneralSetting.objects.order_by('-updated_at').first()
+    if not settings_obj:
+        return False, "Settings not found"
+
+    merchant_key = (settings_obj.fazpass_merchant_key or "").strip()
+    if not merchant_key:
+        return False, "Fazpass merchant key missing"
+
+    url = "https://api.fazpass.com/v1/otp/verify"
+    headers = {
+        "Authorization": f"Bearer {merchant_key}",
+        "Content-Type": "application/json",
+        "Accept": "application/json",
+    }
+    payload = {
+        "otp_id": otp_id,
+        "otp": code,
+    }
+
+    try:
+        resp = requests.post(url, json=payload, headers=headers, timeout=15)
+        try:
+            data = resp.json()
+        except Exception:
+            return False, f"Fazpass invalid JSON response (HTTP {resp.status_code})"
+
+        if resp.status_code == 200 and data.get("status") is True:
+            return True, "Success"
+
+        msg = data.get("message") or data.get("errorMessage") or "Validation failed"
+        return False, msg
+    except Exception as e:
+        return False, str(e)
+
+
 def send_whatsapp_otp(phone, otp_code=None, lang='en'):
     """
     Send OTP via WhatsApp.
-    Supports VerifyNow (Message Central) and VerifyWay (Legacy).
+    Supports VerifyNow (Message Central), Fazpass, and VerifyWay (Legacy).
     """
     settings_obj = GeneralSetting.objects.order_by('-updated_at').first()
     if not settings_obj or not settings_obj.otp_enabled:
         return False, "OTP disabled in settings"
-        
-    # Check for VerifyNow credentials
-    if settings_obj.verifynow_customer_id and settings_obj.verifynow_api_key:
-        return _send_verifynow_otp(phone, settings_obj.verifynow_customer_id, settings_obj.verifynow_api_key)
 
-    # Legacy VerifyWay implementation
+    chosen = (getattr(settings_obj, "otp_provider", "") or "AUTO").strip().upper()
+    if chosen not in {"AUTO", "VERIFYNOW", "FAZPASS", "VERIFYWAY"}:
+        chosen = "AUTO"
+
+    if chosen in {"VERIFYNOW", "AUTO"}:
+        if settings_obj.verifynow_customer_id and settings_obj.verifynow_api_key:
+            ok, verification_id = _send_verifynow_otp(phone, settings_obj.verifynow_customer_id, settings_obj.verifynow_api_key)
+            if ok:
+                return True, {"provider": "VERIFYNOW", "verification_id": verification_id}
+            if chosen == "VERIFYNOW":
+                return False, verification_id
+        elif chosen == "VERIFYNOW":
+            return False, "VerifyNow credentials missing"
+
+    if chosen in {"FAZPASS", "AUTO"}:
+        fazpass_merchant_key = (settings_obj.fazpass_merchant_key or "").strip()
+        fazpass_gateway_key = (settings_obj.fazpass_gateway_key or "").strip()
+        if fazpass_merchant_key and fazpass_gateway_key:
+            ok, otp_id = _send_fazpass_otp(phone, fazpass_merchant_key, fazpass_gateway_key)
+            if ok:
+                return True, {"provider": "FAZPASS", "verification_id": otp_id}
+            if chosen == "FAZPASS":
+                return False, otp_id
+        elif chosen == "FAZPASS":
+            return False, "Fazpass credentials missing"
+
     api_key = settings_obj.verifyway_api_key
-    if not api_key:
+    if chosen == "VERIFYWAY" and not api_key:
+        return False, "VerifyWay API key not configured"
+    if chosen == "AUTO" and not api_key:
         return False, "OTP Provider API Key not configured"
         
     if not otp_code:
@@ -550,7 +645,7 @@ def send_whatsapp_otp(phone, otp_code=None, lang='en'):
     for idx, payload in enumerate(attempts, 1):
         ok, msg, data = _do_request(payload)
         if ok:
-            return True, "OTP sent successfully"
+            return True, {"provider": "VERIFYWAY"}
         last_msg, last_data = msg, data
         logger.warning(f"VerifyWay attempt {idx} failed for {payload.get('recipient')}: {msg} | data={data}")
 

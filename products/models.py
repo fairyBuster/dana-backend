@@ -173,9 +173,13 @@ class Product(models.Model):
         """Calculate cashback amount based on purchase amount and cashback percentage"""
         if not self.cashback_enabled or self.cashback_percentage <= 0:
             return 0
-        
-        cashback_amount = (purchase_amount * self.cashback_percentage) / 100
-        return round(cashback_amount, 2)
+
+        from decimal import Decimal
+
+        amount = Decimal(str(purchase_amount or 0))
+        percent = Decimal(str(self.cashback_percentage or 0))
+        cashback_amount = (amount * percent) / Decimal("100")
+        return cashback_amount
     
     def get_cashback_info(self):
         """Get cashback information for display purposes"""

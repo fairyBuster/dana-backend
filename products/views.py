@@ -8,6 +8,7 @@ from django.db.models import Q
 from django.db import transaction
 from decimal import Decimal
 from decimal import InvalidOperation
+from django.contrib.auth import get_user_model
 from drf_spectacular.utils import extend_schema, OpenApiParameter, OpenApiExample, OpenApiResponse
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema_view, OpenApiParameter, extend_schema, inline_serializer
@@ -15,6 +16,7 @@ from .models import Product, Transaction, Investment
 from .serializers import ProductListSerializer, ProductDetailSerializer, TransactionSerializer, InvestmentSerializer, ProductPurchaseSerializer, ClaimProfitSerializer, ClaimCashbackSerializer, ClaimPrincipalSerializer
 from django.core.files.storage import default_storage
 from django.conf import settings
+from config import format_currency
 from rest_framework.permissions import AllowAny
 from rest_framework.exceptions import ValidationError
 from rest_framework import serializers
@@ -227,7 +229,7 @@ class ProductViewSet(viewsets.ModelViewSet):
             
             if current_balance < total_amount:
                 return Response({
-                    'error': f'Insufficient {balance_field.replace("_", " ").title()}. Required: Rp {total_amount:,.2f}'
+                    'error': f'Insufficient {balance_field.replace("_", " ").title()}. Required: {format_currency(total_amount)}'
                 }, status=status.HTTP_400_BAD_REQUEST)
             
             # Re-validate purchase limit inside the lock
@@ -636,7 +638,7 @@ class InvestmentViewSet(viewsets.ModelViewSet):
     
     def get_throttles(self):
         # Apply scoped throttle only for profit-claim; others use global rates
-        if getattr(self, 'action', None) == 'claim_profit':
+        if getattr(self, 'action', None) in {'claim_profit', 'claim_profit_all'}:
             self.throttle_scope = 'investments_claim_profit'
         else:
             if hasattr(self, 'throttle_scope'):
@@ -960,6 +962,176 @@ class InvestmentViewSet(viewsets.ModelViewSet):
             'next_claim_time': investment.next_claim_time,
             'investment_status': investment.status
         })
+
+    @extend_schema(
+        tags=[USER_TAG],
+        responses={
+            200: OpenApiResponse(
+                description='Bulk profit claim processed',
+                examples=[
+                    OpenApiExample(
+                        'Success Response',
+                        value={
+                            'message': 'Bulk claim diproses',
+                            'claimed_count': 2,
+                            'skipped_count': 1,
+                            'total_claimed_amount': '100000.00',
+                            'balance': '1100000.00',
+                            'claimed': [
+                                {
+                                    'investment_id': 10,
+                                    'product_id': 3,
+                                    'product_name': 'Product A',
+                                    'claimed_amount': '50000.00',
+                                    'transaction_id': 'CLM-20260509123000-ABC123',
+                                    'next_claim_time': '2026-05-10T00:00:00+07:00',
+                                }
+                            ],
+                            'skipped': [
+                                {
+                                    'investment_id': 11,
+                                    'product_id': 4,
+                                    'product_name': 'Product B',
+                                    'reason': 'Sudah klaim hari ini atau menunggu waktu klaim berikutnya',
+                                    'next_claim_time': '2026-05-10T00:00:00+07:00',
+                                }
+                            ],
+                        }
+                    )
+                ]
+            )
+        },
+        description='Claim profit untuk semua investasi aktif user yang eligible dalam satu request'
+    )
+    @action(detail=False, methods=['post'], url_path='claim-profit-all')
+    def claim_profit_all(self, request):
+        User = get_user_model()
+        user_id = request.user.id
+
+        claimed = []
+        skipped = []
+        total_claimed = Decimal("0.00")
+
+        with transaction.atomic():
+            user = User.objects.select_for_update().get(id=user_id)
+            investments = (
+                Investment.objects.select_for_update()
+                .select_related("product", "transaction")
+                .filter(user=user, status="ACTIVE")
+                .exclude(profit_method="auto")
+                .order_by("id")
+            )
+
+            for investment in investments:
+                investment.update_remaining_days()
+                if investment.status != "ACTIVE" or investment.remaining_days <= 0:
+                    investment.save()
+                    skipped.append(
+                        {
+                            "investment_id": investment.id,
+                            "product_id": investment.product_id,
+                            "product_name": investment.product.name if investment.product else None,
+                            "reason": "Investasi tidak aktif",
+                            "next_claim_time": investment.next_claim_time,
+                        }
+                    )
+                    continue
+
+                if not investment.can_claim_today():
+                    skipped.append(
+                        {
+                            "investment_id": investment.id,
+                            "product_id": investment.product_id,
+                            "product_name": investment.product.name if investment.product else None,
+                            "reason": "Sudah klaim hari ini atau menunggu waktu klaim berikutnya",
+                            "next_claim_time": investment.next_claim_time,
+                        }
+                    )
+                    continue
+
+                daily_profit = investment.daily_profit
+                if daily_profit <= 0:
+                    skipped.append(
+                        {
+                            "investment_id": investment.id,
+                            "product_id": investment.product_id,
+                            "product_name": investment.product.name if investment.product else None,
+                            "reason": "Tidak ada profit yang bisa diklaim",
+                            "next_claim_time": investment.next_claim_time,
+                        }
+                    )
+                    continue
+
+                user.balance = (user.balance or Decimal("0.00")) + daily_profit
+
+                profit_transaction = Transaction.objects.create(
+                    user=user,
+                    product=investment.product,
+                    type="INTEREST",
+                    amount=daily_profit,
+                    description=f"Profit claim from {investment.product.name} investment",
+                    status="COMPLETED",
+                    wallet_type="BALANCE",
+                    related_transaction=investment.transaction,
+                    trx_id=f"CLM-{timezone.now().strftime('%Y%m%d%H%M%S')}-{uuid.uuid4().hex[:6].upper()}",
+                )
+
+                self._process_profit_rebates(user, investment.product, daily_profit, profit_transaction)
+
+                investment.last_claim_time = timezone.now()
+                investment.next_claim_time = investment.calculate_next_claim_time()
+                investment.total_claimed_profit += daily_profit
+
+                investment.claims_count += 1
+                investment.total_claimed_amount += daily_profit
+                investment.last_claim_amount = daily_profit
+
+                if investment.first_claim_time is None:
+                    investment.first_claim_time = timezone.now()
+
+                investment.claims_remaining = max(0, investment.duration_days - investment.claims_count)
+                investment.update_remaining_days()
+                investment.save()
+
+                from .models import ClaimHistory
+                ClaimHistory.objects.create(
+                    investment=investment,
+                    user=user,
+                    claim_amount=daily_profit,
+                    claim_type="manual",
+                    status="completed",
+                    claim_number=investment.claims_count,
+                    remaining_days_at_claim=investment.remaining_days,
+                    total_claimed_before=investment.total_claimed_profit - daily_profit,
+                    transaction=profit_transaction,
+                    notes=f"Manual profit claim from {investment.product.name}",
+                )
+
+                total_claimed += daily_profit
+                claimed.append(
+                    {
+                        "investment_id": investment.id,
+                        "product_id": investment.product_id,
+                        "product_name": investment.product.name if investment.product else None,
+                        "claimed_amount": str(daily_profit),
+                        "transaction_id": profit_transaction.trx_id,
+                        "next_claim_time": investment.next_claim_time,
+                    }
+                )
+
+            user.save(update_fields=["balance"])
+
+        return Response(
+            {
+                "message": "Bulk claim diproses",
+                "claimed_count": len(claimed),
+                "skipped_count": len(skipped),
+                "total_claimed_amount": str(total_claimed),
+                "balance": str(user.balance),
+                "claimed": claimed,
+                "skipped": skipped,
+            }
+        )
     
     @extend_schema(
         tags=[USER_TAG],

@@ -64,6 +64,7 @@ INSTALLED_APPS = [
     'django.contrib.staticfiles',
     'rest_framework',
     'rest_framework.authtoken',
+    'rest_framework_simplejwt.token_blacklist',
     'corsheaders',
     'drf_spectacular',
     'accounts',
@@ -175,6 +176,14 @@ USE_I18N = True
 
 USE_TZ = True
 
+CURRENCY_CODE = os.environ.get('CURRENCY_CODE', 'IDR').strip()
+CURRENCY_SYMBOL = os.environ.get('CURRENCY_SYMBOL', 'Rp').strip()
+CURRENCY_DECIMALS = int(os.environ.get('CURRENCY_DECIMALS', '2'))
+CURRENCY_THOUSAND_SEPARATOR = os.environ.get('CURRENCY_THOUSAND_SEPARATOR', '.')
+CURRENCY_DECIMAL_SEPARATOR = os.environ.get('CURRENCY_DECIMAL_SEPARATOR', ',')
+CURRENCY_SYMBOL_POSITION = os.environ.get('CURRENCY_SYMBOL_POSITION', 'prefix').strip().lower()
+CURRENCY_SYMBOL_SPACE = os.environ.get('CURRENCY_SYMBOL_SPACE', 'True').strip().lower() in ('true', '1', 'yes', 'on')
+
 
 # Static files (CSS, JavaScript, Images)
 # https://docs.djangoproject.com/en/4.2/howto/static-files/
@@ -285,7 +294,7 @@ SPECTACULAR_SETTINGS = {
 }
 
 RESPONSE_ENCODE_ENABLED = True
-RESPONSE_ENCODE_SALT = os.environ.get('RESPONSE_ENCODE_SALT', 'KhNHjKLvMASsjIBHMN')
+RESPONSE_ENCODE_SALT = os.environ.get('RESPONSE_ENCODE_SALT', 'KXXADFDFDF')
 PATH_ENCODE_ENABLED = True
 
 # Jayapay integration (optional)
