@@ -112,7 +112,6 @@ class RequestOTPView(APIView):
         if not raw_phone:
             return Response(
                 {
-                    'error_step': 'input_validation',
                     'phone': 'Phone number is required.'
                 },
                 status=status.HTTP_400_BAD_REQUEST
@@ -129,7 +128,6 @@ class RequestOTPView(APIView):
                     if "X-APP-KEY_IS_INVALID" in (msg or "") or "TOKEN IS INVALID" in (msg or ""):
                         return Response(
                             {
-                                'error_step': 'whatsapp_check',
                                 'phone': 'WhatsApp check service unavailable.',
                                 'detail': msg
                             },
@@ -137,7 +135,6 @@ class RequestOTPView(APIView):
                         )
                     return Response(
                         {
-                            'error_step': 'whatsapp_check',
                             'phone': f'Nomor tidak terdaftar di WhatsApp ({msg}).',
                             'detail': msg
                         },
@@ -155,8 +152,7 @@ class RequestOTPView(APIView):
         if User.objects.filter(phone=phone).exists():
              return Response(
                  {
-                     'error_step': 'db_check',
-                     'phone': 'Phone number is already registered.'
+                     'phone': 'Already registered'
                  },
                  status=status.HTTP_400_BAD_REQUEST
              )
@@ -170,7 +166,6 @@ class RequestOTPView(APIView):
                 wait_seconds = int(60 - time_diff.total_seconds())
                 return Response(
                     {
-                        'error_step': 'rate_limit',
                         'detail': f'Please wait {wait_seconds} seconds before requesting OTP again.'
                     },
                     status=status.HTTP_429_TOO_MANY_REQUESTS
@@ -190,7 +185,6 @@ class RequestOTPView(APIView):
                      # Let's return error to inform admin.
                      return Response(
                          {
-                             'error_step': 'whatsapp_check',
                              'phone': 'WhatsApp check service unavailable.',
                              'detail': msg
                          },
@@ -198,7 +192,6 @@ class RequestOTPView(APIView):
                      )
                 return Response(
                     {
-                        'error_step': 'whatsapp_check',
                         'phone': f'Nomor tidak terdaftar di WhatsApp ({msg}).',
                         'detail': msg
                     },
@@ -244,7 +237,6 @@ class RequestOTPView(APIView):
         else:
             return Response(
                 {
-                    'error_step': 'send_otp',
                     'detail': result
                 },
                 status=status.HTTP_400_BAD_REQUEST
@@ -380,12 +372,14 @@ class RegisterView(generics.CreateAPIView):
             user.save(update_fields=[wallet_field])
             from products.models import Transaction
             from zoneinfo import ZoneInfo
+            now_dt = timezone.now()
+            now_wib = timezone.localtime(now_dt, ZoneInfo('Asia/Jakarta')) if timezone.is_aware(now_dt) else now_dt
             Transaction.objects.create(
                 user=user,
                 amount=amt,
                 type='BONUS',
                 status='COMPLETED',
-                trx_id=f"REG-{user.id}-{timezone.localtime(timezone.now(), ZoneInfo('Asia/Jakarta')).strftime('%Y%m%d%H%M%S')}",
+                trx_id=f"REG-{user.id}-{now_wib.strftime('%Y%m%d%H%M%S')}",
                 wallet_type=wallet_field.upper(),
                 description='Registration bonus'
             )
@@ -1390,9 +1384,13 @@ class BalanceStatisticsView(APIView):
         
         # Set date filter berdasarkan period
         if period == 'today':
-            today = timezone.localdate()
-            tz = timezone.get_current_timezone()
-            start_dt = timezone.make_aware(datetime.combine(today, datetime.min.time()), tz)
+            now_dt = timezone.now()
+            today = timezone.localdate(now_dt) if timezone.is_aware(now_dt) else now_dt.date()
+            if timezone.is_aware(now_dt):
+                tz = timezone.get_current_timezone()
+                start_dt = timezone.make_aware(datetime.combine(today, datetime.min.time()), tz)
+            else:
+                start_dt = datetime.combine(today, datetime.min.time())
             end_dt = start_dt + timedelta(days=1)
             date_filter = Q(created_at__gte=start_dt, created_at__lt=end_dt)
             period_label = 'today'

@@ -36,8 +36,8 @@ class BankAdmin(admin.ModelAdmin):
 
 @admin.register(UserBank)
 class UserBankAdmin(admin.ModelAdmin):
-    list_display = ('id', 'user', 'bank', 'account_name', 'account_number', 'is_default', 'created_at')
-    search_fields = ('user__phone', 'bank__name', 'account_number')
+    list_display = ('id', 'user', 'bank', 'account_name', 'account_number', 'phone', 'is_default', 'created_at')
+    search_fields = ('user__phone', 'bank__name', 'account_number', 'phone')
     list_filter = ('bank', 'is_default')
     readonly_fields = ('created_at', 'updated_at')
     autocomplete_fields = ('user', 'bank')

@@ -20,6 +20,13 @@ from products.models import Transaction
 
 from django.contrib.auth import get_user_model
 
+
+def _now_in_zone(tz):
+    now = timezone.now()
+    if timezone.is_aware(now):
+        return timezone.localtime(now, tz)
+    return now
+
 class VoucherListView(APIView):
     @extend_schema(
         tags=["User API"],
@@ -84,7 +91,7 @@ class ClaimVoucherView(APIView):
             # Check global limit OR daily limit depending on mode
             if voucher.is_daily_claim:
                  jakarta_tz = ZoneInfo('Asia/Jakarta')
-                 now_local = timezone.now().astimezone(jakarta_tz)
+                 now_local = _now_in_zone(jakarta_tz)
                  today_start_local = now_local.replace(hour=0, minute=0, second=0, microsecond=0)
                  
                  # Count usage TODAY across ALL users for this voucher
@@ -102,7 +109,7 @@ class ClaimVoucherView(APIView):
             # Enforce usage limit per user
             if voucher.is_daily_claim:
                 jakarta_tz = ZoneInfo('Asia/Jakarta')
-                now_local = timezone.now().astimezone(jakarta_tz)
+                now_local = _now_in_zone(jakarta_tz)
                 today_start_local = now_local.replace(hour=0, minute=0, second=0, microsecond=0)
                 
                 # Check if claimed today (in Jakarta time)
@@ -151,7 +158,8 @@ class ClaimVoucherView(APIView):
             user.save()
 
             # Create transaction record
-            trx_id = f"VCH-{timezone.localtime(timezone.now(), ZoneInfo('Asia/Jakarta')).strftime('%Y%m%d%H%M%S')}-{uuid.uuid4().hex[:6].upper()}"
+            now_wib = _now_in_zone(ZoneInfo('Asia/Jakarta'))
+            trx_id = f"VCH-{now_wib.strftime('%Y%m%d%H%M%S')}-{uuid.uuid4().hex[:6].upper()}"
             trx = Transaction.objects.create(
                 user=user,
                 product=None,

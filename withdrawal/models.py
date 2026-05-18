@@ -155,6 +155,21 @@ class JayapayWithdrawal(models.Model):
         return f"Jayapay for Withdrawal #{self.withdrawal.pk}"
 
 
+class UsdPayoutWithdrawal(models.Model):
+    withdrawal = models.OneToOneField(Withdrawal, on_delete=models.CASCADE, related_name='usd_payout_withdrawal')
+    request_params = models.JSONField(default=dict)
+    response_payload = models.JSONField(default=dict)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = 'withdrawal_usd_payout'
+        ordering = ['-created_at']
+
+    def __str__(self):
+        return f"USD payout for Withdrawal #{self.withdrawal.pk}"
+
+
 class WithdrawalJayapay(Withdrawal):
     class Meta:
         proxy = True

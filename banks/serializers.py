@@ -18,7 +18,7 @@ class UserBankSerializer(serializers.ModelSerializer):
     class Meta:
         model = UserBank
         fields = (
-            'id', 'user', 'bank', 'account_name', 'account_number', 'is_default', 'created_at', 'updated_at'
+            'id', 'user', 'bank', 'account_name', 'account_number', 'phone', 'is_default', 'created_at', 'updated_at'
         )
         read_only_fields = ('id', 'created_at', 'updated_at')
 
@@ -79,6 +79,6 @@ class UserBankListSerializer(serializers.ModelSerializer):
         model = UserBank
         fields = (
             'id', 'bank', 'bank_name', 'bank_code', 'currency_code', 'withdrawal_fee', 'withdrawal_fee_fixed', 'account_name', 
-            'account_number', 'is_default', 'created_at', 'updated_at'
+            'account_number', 'phone', 'is_default', 'created_at', 'updated_at'
         )
         read_only_fields = ('id', 'created_at', 'updated_at')

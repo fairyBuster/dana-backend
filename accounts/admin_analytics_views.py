@@ -81,17 +81,25 @@ class AdminMonthlyInvestorsView(APIView):
             in {"1", "true", "yes", "on"}
         )
 
-        today = timezone.localdate()
+        now_dt = timezone.now()
+        today = timezone.localdate(now_dt) if timezone.is_aware(now_dt) else now_dt.date()
         end_month = end or _month_start(today)
         start_month = start or _add_months(end_month, -11)
 
         if start_month > end_month:
             start_month, end_month = end_month, start_month
 
-        tz = timezone.get_current_timezone()
-        start_dt = timezone.make_aware(datetime.combine(start_month, time.min), tz)
+        now_dt = timezone.now()
+        if timezone.is_aware(now_dt):
+            tz = timezone.get_current_timezone()
+            start_dt = timezone.make_aware(datetime.combine(start_month, time.min), tz)
+        else:
+            start_dt = datetime.combine(start_month, time.min)
         end_next = _add_months(end_month, 1)
-        end_dt = timezone.make_aware(datetime.combine(end_next, time.min), tz)
+        if timezone.is_aware(now_dt):
+            end_dt = timezone.make_aware(datetime.combine(end_next, time.min), tz)
+        else:
+            end_dt = datetime.combine(end_next, time.min)
 
         qs = Investment.objects.exclude(status="CANCELLED")
         if not include_staff:
@@ -149,7 +157,8 @@ class MonthlyInvestorsView(APIView):
         start = _parse_month(request.query_params.get("start"))
         end = _parse_month(request.query_params.get("end"))
 
-        today = timezone.localdate()
+        now_dt = timezone.now()
+        today = timezone.localdate(now_dt) if timezone.is_aware(now_dt) else now_dt.date()
         end_month = end or _month_start(today)
         start_month = start or _add_months(end_month, -5)
 
@@ -161,10 +170,17 @@ class MonthlyInvestorsView(APIView):
         if start_month < earliest_allowed:
             start_month = earliest_allowed
 
-        tz = timezone.get_current_timezone()
-        start_dt = timezone.make_aware(datetime.combine(start_month, time.min), tz)
+        now_dt = timezone.now()
+        if timezone.is_aware(now_dt):
+            tz = timezone.get_current_timezone()
+            start_dt = timezone.make_aware(datetime.combine(start_month, time.min), tz)
+        else:
+            start_dt = datetime.combine(start_month, time.min)
         end_next = _add_months(end_month, 1)
-        end_dt = timezone.make_aware(datetime.combine(end_next, time.min), tz)
+        if timezone.is_aware(now_dt):
+            end_dt = timezone.make_aware(datetime.combine(end_next, time.min), tz)
+        else:
+            end_dt = datetime.combine(end_next, time.min)
 
         qs = (
             Investment.objects.exclude(status="CANCELLED")
@@ -193,4 +209,3 @@ class MonthlyInvestorsView(APIView):
                 "points": points,
             }
         )
-

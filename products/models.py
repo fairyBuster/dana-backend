@@ -236,6 +236,10 @@ class Transaction(models.Model):
     trx_id = models.CharField(max_length=50, unique=True)
     type = models.CharField(max_length=20, choices=TYPE_CHOICES)
     amount = models.DecimalField(max_digits=15, decimal_places=2)
+    currency_code = models.CharField(max_length=10, blank=True, default="")
+    original_amount = models.DecimalField(max_digits=15, decimal_places=2, null=True, blank=True)
+    original_currency_code = models.CharField(max_length=10, blank=True, default="")
+    conversion_rate_to_idr = models.DecimalField(max_digits=20, decimal_places=8, null=True, blank=True)
     description = models.TextField()
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='PENDING')
     wallet_type = models.CharField(max_length=20, choices=WALLET_CHOICES)
@@ -307,7 +311,8 @@ class ProfitHolidaySettings(models.Model):
         if not settings_obj or not settings_obj.is_active:
             return False
         if today is None:
-            today = timezone.localdate()
+            now_dt = timezone.now()
+            today = timezone.localdate(now_dt) if timezone.is_aware(now_dt) else now_dt.date()
 
         weekday = today.weekday()
         if weekday == 0 and settings_obj.disable_monday:
@@ -497,8 +502,10 @@ class Investment(models.Model):
         
         if self.claim_reset_mode == 'at_00':
             if self.last_claim_time:
-                today = timezone.localdate()
-                last_claim_date = timezone.localtime(self.last_claim_time).date()
+                now_dt = timezone.now()
+                today = timezone.localdate(now_dt) if timezone.is_aware(now_dt) else now_dt.date()
+                last_claim_dt = self.last_claim_time
+                last_claim_date = timezone.localtime(last_claim_dt).date() if timezone.is_aware(last_claim_dt) else last_claim_dt.date()
                 return today > last_claim_date
             return True
         
@@ -524,18 +531,18 @@ class Investment(models.Model):
             # Gunakan local time agar tanggal sesuai dengan timezone server (Asia/Jakarta)
             # Base calculation on last_claim_time or created_at to be deterministic
             base_time = self.last_claim_time if self.last_claim_time else self.created_at
-            local_base = timezone.localtime(base_time)
+            local_base = timezone.localtime(base_time) if timezone.is_aware(base_time) else base_time
             
             # Target is the next midnight after the base event
             target_date = local_base.date() + timedelta(days=1)
             
             # Create datetime at 00:00 local time
             naive_target = timezone.datetime.combine(target_date, time.min)
-            next_dt = timezone.make_aware(naive_target, timezone.get_current_timezone())
+            next_dt = timezone.make_aware(naive_target, timezone.get_current_timezone()) if timezone.is_aware(local_base) else naive_target
         elif self.claim_reset_mode == 'at_custom':
             # Next claim available at specific hour (Daily)
             base_time = self.last_claim_time if self.last_claim_time else self.created_at
-            local_base = timezone.localtime(base_time)
+            local_base = timezone.localtime(base_time) if timezone.is_aware(base_time) else base_time
             
             # Get target hour from product setting (default 0 if not set)
             target_hour = 0
@@ -565,10 +572,12 @@ class Investment(models.Model):
                 # For new investments, first claim available N hours after creation
                 next_dt = self.created_at + timedelta(hours=reset_hours)
 
-        if ProfitHolidaySettings.is_profit_blocked_today(timezone.localdate(next_dt)):
+        next_day = timezone.localdate(next_dt) if timezone.is_aware(next_dt) else next_dt.date()
+        if ProfitHolidaySettings.is_profit_blocked_today(next_day):
             for _ in range(14):
                 next_dt = next_dt + timedelta(days=1)
-                if not ProfitHolidaySettings.is_profit_blocked_today(timezone.localdate(next_dt)):
+                next_day = timezone.localdate(next_dt) if timezone.is_aware(next_dt) else next_dt.date()
+                if not ProfitHolidaySettings.is_profit_blocked_today(next_day):
                     break
         return next_dt
     
@@ -587,7 +596,8 @@ class Investment(models.Model):
         old_status = self.status
         
         created_date = self.created_at.date()
-        today = timezone.localdate()
+        now_dt = timezone.now()
+        today = timezone.localdate(now_dt) if timezone.is_aware(now_dt) else now_dt.date()
         as_of = today - timedelta(days=1)
         if as_of < created_date:
             as_of = created_date

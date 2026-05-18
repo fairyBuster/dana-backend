@@ -1,5 +1,7 @@
 from django.http import HttpResponse
 from django.template.loader import render_to_string
+from django.utils import timezone
+from zoneinfo import ZoneInfo
 
 class UnauthorizedBlankPageMiddleware:
     """
@@ -10,7 +12,11 @@ class UnauthorizedBlankPageMiddleware:
         self.get_response = get_response
 
     def __call__(self, request):
-        response = self.get_response(request)
+        timezone.activate(ZoneInfo("Asia/Jakarta"))
+        try:
+            response = self.get_response(request)
+        finally:
+            timezone.deactivate()
 
         # Only override for 401 and when browser expects HTML
         accept = (request.META.get('HTTP_ACCEPT', '') or '').lower()

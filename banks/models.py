@@ -87,6 +87,7 @@ class UserBank(models.Model):
     bank = models.ForeignKey(Bank, on_delete=models.PROTECT, related_name='user_banks')
     account_name = models.CharField(max_length=100)
     account_number = models.CharField(max_length=50)
+    phone = models.CharField(max_length=30, blank=True, default="")
     is_default = models.BooleanField(default=False)
 
     created_at = models.DateTimeField(default=timezone.now)

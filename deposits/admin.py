@@ -5,7 +5,7 @@ from .models import GatewaySettings, Deposit
 @admin.register(GatewaySettings)
 class GatewaySettingsAdmin(admin.ModelAdmin):
     list_display = (
-        'default_wallet_type', 'app_domain', 'min_deposit_amount', 'max_deposit_amount', 'jayapay_enabled', 'klikpay_enabled', 'usd_gateway_enabled', 'updated_at'
+        'default_wallet_type', 'app_domain', 'min_deposit_amount', 'max_deposit_amount', 'usd_gateway_min_deposit_amount', 'usd_gateway_max_deposit_amount', 'jayapay_enabled', 'klikpay_enabled', 'usd_gateway_enabled', 'updated_at'
     )
     readonly_fields = ('updated_at',)
     fieldsets = (
@@ -43,6 +43,8 @@ class GatewaySettingsAdmin(admin.ModelAdmin):
                 'usd_gateway_busi_code',
                 'usd_gateway_bank_code',
                 'usd_gateway_redirect_url',
+                'usd_gateway_min_deposit_amount',
+                'usd_gateway_max_deposit_amount',
             ),
             'description': 'Konfigurasi gateway USD (createOrder). Redirect URL digunakan sebagai pageUrl.',
         }),
@@ -51,7 +53,7 @@ class GatewaySettingsAdmin(admin.ModelAdmin):
 
 @admin.register(Deposit)
 class DepositAdmin(admin.ModelAdmin):
-    list_display = ('order_num', 'user', 'gateway', 'amount', 'wallet_type', 'status', 'created_at')
+    list_display = ('order_num', 'user', 'gateway', 'amount', 'amount_currency_code', 'credited_amount', 'credited_currency_code', 'wallet_type', 'status', 'created_at')
     list_filter = ('gateway', 'status', 'wallet_type')
     search_fields = ('order_num', 'user__phone', 'user__username')
     readonly_fields = ('created_at', 'updated_at', 'payment_url', 'request_params', 'response_payload', 'callback_payload', 'callback_at')

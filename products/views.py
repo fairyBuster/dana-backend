@@ -28,6 +28,13 @@ from datetime import datetime, time, timedelta
 USER_TAG = "User API"
 ADMIN_TAG = "Admin API"
 
+
+def _now_in_zone(tz):
+    now = timezone.now()
+    if timezone.is_aware(now):
+        return timezone.localtime(now, tz)
+    return now
+
 @extend_schema_view(
     list=extend_schema(tags=[USER_TAG]),
     retrieve=extend_schema(tags=[USER_TAG]),
@@ -510,6 +517,7 @@ class ProductViewSet(viewsets.ModelViewSet):
         buyer.save()
         
         # Create cashback transaction
+        now_wib = _now_in_zone(ZoneInfo("Asia/Jakarta"))
         Transaction.objects.create(
             user=buyer,
             product=product,
@@ -519,7 +527,7 @@ class ProductViewSet(viewsets.ModelViewSet):
             status='COMPLETED',
             wallet_type='BALANCE',
             related_transaction=original_transaction,
-            trx_id=f'CBK-{timezone.localtime(timezone.now(), ZoneInfo("Asia/Jakarta")).strftime("%Y%m%d%H%M%S")}-{uuid.uuid4().hex[:6].upper()}'
+            trx_id=f'CBK-{now_wib.strftime("%Y%m%d%H%M%S")}-{uuid.uuid4().hex[:6].upper()}'
         )
 
 @extend_schema_view(
@@ -561,7 +569,8 @@ class TransactionViewSet(viewsets.ModelViewSet):
     
     def perform_create(self, serializer):
         # Generate unique transaction ID
-        trx_id = f"TRX{timezone.localtime(timezone.now(), ZoneInfo('Asia/Jakarta')).strftime('%Y%m%d%H%M%S')}{uuid.uuid4().hex[:4]}"
+        now_wib = _now_in_zone(ZoneInfo("Asia/Jakarta"))
+        trx_id = f"TRX{now_wib.strftime('%Y%m%d%H%M%S')}{uuid.uuid4().hex[:4]}"
         serializer.save(user=self.request.user, trx_id=trx_id)
     
     @extend_schema(
@@ -965,6 +974,7 @@ class InvestmentViewSet(viewsets.ModelViewSet):
 
     @extend_schema(
         tags=[USER_TAG],
+        request=None,
         responses={
             200: OpenApiResponse(
                 description='Bulk profit claim processed',
@@ -1009,7 +1019,6 @@ class InvestmentViewSet(viewsets.ModelViewSet):
         user_id = request.user.id
 
         claimed = []
-        skipped = []
         total_claimed = Decimal("0.00")
 
         with transaction.atomic():
@@ -1025,41 +1034,13 @@ class InvestmentViewSet(viewsets.ModelViewSet):
             for investment in investments:
                 investment.update_remaining_days()
                 if investment.status != "ACTIVE" or investment.remaining_days <= 0:
-                    investment.save()
-                    skipped.append(
-                        {
-                            "investment_id": investment.id,
-                            "product_id": investment.product_id,
-                            "product_name": investment.product.name if investment.product else None,
-                            "reason": "Investasi tidak aktif",
-                            "next_claim_time": investment.next_claim_time,
-                        }
-                    )
                     continue
 
                 if not investment.can_claim_today():
-                    skipped.append(
-                        {
-                            "investment_id": investment.id,
-                            "product_id": investment.product_id,
-                            "product_name": investment.product.name if investment.product else None,
-                            "reason": "Sudah klaim hari ini atau menunggu waktu klaim berikutnya",
-                            "next_claim_time": investment.next_claim_time,
-                        }
-                    )
                     continue
 
                 daily_profit = investment.daily_profit
                 if daily_profit <= 0:
-                    skipped.append(
-                        {
-                            "investment_id": investment.id,
-                            "product_id": investment.product_id,
-                            "product_name": investment.product.name if investment.product else None,
-                            "reason": "Tidak ada profit yang bisa diklaim",
-                            "next_claim_time": investment.next_claim_time,
-                        }
-                    )
                     continue
 
                 user.balance = (user.balance or Decimal("0.00")) + daily_profit
@@ -1125,11 +1106,86 @@ class InvestmentViewSet(viewsets.ModelViewSet):
             {
                 "message": "Bulk claim diproses",
                 "claimed_count": len(claimed),
-                "skipped_count": len(skipped),
+                "skipped_count": 0,
                 "total_claimed_amount": str(total_claimed),
                 "balance": str(user.balance),
                 "claimed": claimed,
-                "skipped": skipped,
+                "skipped": [],
+            }
+        )
+
+    @extend_schema(
+        tags=[USER_TAG],
+        responses={
+            200: OpenApiResponse(
+                description="List investasi yang bisa klaim profit sekarang",
+                examples=[
+                    OpenApiExample(
+                        "Success Response",
+                        value={
+                            "count": 1,
+                            "total_claimable_amount": "50000.00",
+                            "items": [
+                                {
+                                    "investment_id": 10,
+                                    "product_id": 3,
+                                    "product_name": "Product A",
+                                    "claimable_amount": "50000.00",
+                                    "wallet_type": "BALANCE",
+                                    "next_claim_time": "2026-05-17T00:00:00+07:00",
+                                }
+                            ],
+                        },
+                    )
+                ],
+            )
+        },
+        description="Ambil hanya investasi user yang eligible untuk klaim profit (can_claim_today) saat ini."
+    )
+    @action(detail=False, methods=["get"], url_path="claimable-profit")
+    def claimable_profit(self, request):
+        user = request.user
+        investments = (
+            Investment.objects.select_related("product", "transaction")
+            .filter(user=user, status="ACTIVE")
+            .exclude(profit_method="auto")
+            .order_by("id")
+        )
+
+        items = []
+        total = Decimal("0.00")
+        for inv in investments:
+            inv.update_remaining_days()
+            if inv.status != "ACTIVE" or inv.remaining_days <= 0:
+                continue
+            if not inv.can_claim_today():
+                continue
+            daily_profit = inv.daily_profit
+            if daily_profit <= 0:
+                continue
+            wallet_type = "BALANCE"
+            try:
+                if inv.transaction and inv.transaction.wallet_type:
+                    wallet_type = inv.transaction.wallet_type
+            except Exception:
+                pass
+            items.append(
+                {
+                    "investment_id": inv.id,
+                    "product_id": inv.product_id,
+                    "product_name": inv.product.name if inv.product else None,
+                    "claimable_amount": str(daily_profit),
+                    "wallet_type": wallet_type,
+                    "next_claim_time": inv.get_next_claim_time(),
+                }
+            )
+            total += daily_profit
+
+        return Response(
+            {
+                "count": len(items),
+                "total_claimable_amount": str(total),
+                "items": items,
             }
         )
     

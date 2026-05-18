@@ -3,10 +3,43 @@ from django.conf import settings
 from django.urls import path, reverse
 from django.shortcuts import redirect
 from django.template.response import TemplateResponse
-from .models import Withdrawal, WithdrawalSettings, WithdrawalJayapay, WithdrawalService
+from .models import Withdrawal, WithdrawalSettings, WithdrawalJayapay, WithdrawalService, UsdPayoutWithdrawal
 from .integrations.jayapay import build_params, sign_params, send_cash_request
 from .integrations.jayapay_banks import JAYAPAY_BANKS
+from .integrations.usd_payout import build_payload as usd_build_payload, sign_hmac_sha256_then_rsa_base64, send_single_order
 from django.utils.html import format_html
+import json
+import logging
+import time
+
+
+logger = logging.getLogger(__name__)
+
+USD_PAYOUT_BANK_CODE_CHOICES = (
+    ("ETH", "Ethereum/ERC20"),
+    ("TRX", "Tron/TRC20"),
+    ("MATIC", "Polygon"),
+    ("BSC", "BNB Smart Chain/BEP20"),
+    ("SOL", "Solana"),
+    ("ARBEVM", "Arbitrum One"),
+    ("CASH", "cashapp wallet"),
+    ("VENMO", "venmo"),
+    ("PAYPAL", "paypal"),
+)
+
+
+def _redact_for_log(value):
+    if isinstance(value, dict):
+        out = {}
+        for k, v in value.items():
+            if str(k).lower() in {"sign", "signature"}:
+                out[k] = "<redacted>"
+            else:
+                out[k] = _redact_for_log(v)
+        return out
+    if isinstance(value, list):
+        return [_redact_for_log(v) for v in value]
+    return value
 
 
 @admin.register(Withdrawal)
@@ -51,6 +84,11 @@ class WithdrawalAdmin(admin.ModelAdmin):
                 '<int:pk>/process-jayapay/',
                 self.admin_site.admin_view(self.process_jayapay_view),
                 name='withdrawal_withdrawal_process_jayapay',
+            ),
+            path(
+                '<int:pk>/process-usd-payout/',
+                self.admin_site.admin_view(self.process_usd_payout_view),
+                name='withdrawal_withdrawal_process_usd_payout',
             ),
         ]
         return custom + urls
@@ -133,6 +171,171 @@ class WithdrawalAdmin(admin.ModelAdmin):
         context = dict(self.admin_site.each_context(request), withdrawal=wd, initial=initial)
         return TemplateResponse(request, 'admin/withdrawal_jayapay.html', context)
 
+    def process_usd_payout_view(self, request, pk: int):
+        try:
+            wd = Withdrawal.objects.select_related('bank_account__bank', 'user', 'transaction').get(pk=pk)
+        except Withdrawal.DoesNotExist:
+            self.message_user(request, 'Withdrawal tidak ditemukan', level=messages.ERROR)
+            return redirect(reverse('admin:withdrawal_withdrawal_changelist'))
+
+        if not getattr(settings, 'USD_PAYOUT_ENABLED', False):
+            self.message_user(request, 'USD payout tidak aktif (USD_PAYOUT_ENABLED=false)', level=messages.ERROR)
+            return redirect(reverse('admin:withdrawal_withdrawal_change', args=(wd.id,)))
+        if not settings.USD_PAYOUT_API_URL or not settings.USD_PAYOUT_MER_NO or not settings.USD_PAYOUT_SIGN_KEY or not settings.USD_PAYOUT_RSA_PRIVATE_KEY:
+            self.message_user(request, 'Konfigurasi USD payout belum lengkap', level=messages.ERROR)
+            return redirect(reverse('admin:withdrawal_withdrawal_change', args=(wd.id,)))
+
+        initial = {
+            'bankCode': wd.bank_account.bank.code if wd.bank_account and wd.bank_account.bank else '',
+            'accNo': wd.bank_account.account_number if wd.bank_account else '',
+            'accName': wd.bank_account.account_name if wd.bank_account else '',
+            'email': getattr(wd.user, 'email', '') or f"user{wd.user_id}@example.com",
+            'phone': (getattr(wd.bank_account, 'phone', '') or getattr(wd.user, 'phone', '') or '').strip(),
+            'orderAmount': str(wd.net_amount or wd.amount),
+        }
+
+        if request.method == 'POST':
+            bank_code = (request.POST.get('bankCode') or '').strip()
+            acc_no = (request.POST.get('accNo') or '').strip()
+            acc_name = (request.POST.get('accName') or '').strip()
+            email = (request.POST.get('email') or '').strip() or initial['email']
+            phone = (request.POST.get('phone') or '').strip() or initial['phone']
+            order_amount = (request.POST.get('orderAmount') or '').strip() or initial['orderAmount']
+
+            if not bank_code or not acc_no or not acc_name or not order_amount:
+                self.message_user(request, 'bankCode, accNo, accName, orderAmount wajib diisi', level=messages.ERROR)
+                return redirect(reverse('admin:withdrawal_withdrawal_change', args=(wd.id,)))
+
+            allowed_bank_codes = {c[0] for c in USD_PAYOUT_BANK_CODE_CHOICES}
+            if bank_code not in allowed_bank_codes:
+                self.message_user(request, f"bankCode tidak valid (pilih: {', '.join(sorted(allowed_bank_codes))})", level=messages.ERROR)
+                return redirect(reverse('admin:withdrawal_withdrawal_change', args=(wd.id,)))
+
+            mer_order_no = wd.transaction.trx_id if wd.transaction else f"WD-{wd.id}-{int(time.time() * 1000)}"
+            payload = usd_build_payload(
+                acc_name=acc_name,
+                acc_no=acc_no,
+                bank_code=bank_code,
+                busi_code="265001",
+                currency='USD',
+                email=email,
+                mer_no=settings.USD_PAYOUT_MER_NO,
+                mer_order_no=mer_order_no,
+                notify_url=getattr(settings, 'USD_PAYOUT_NOTIFY_URL', ''),
+                order_amount=order_amount,
+                phone=''.join([c for c in (phone or '') if c.isdigit()]) or '0000000000',
+            )
+
+            try:
+                sign, sign_a, raw = sign_hmac_sha256_then_rsa_base64(
+                    payload,
+                    sign_key=settings.USD_PAYOUT_SIGN_KEY,
+                    rsa_private_key_pem=settings.USD_PAYOUT_RSA_PRIVATE_KEY,
+                    hex_key=False,
+                )
+                payload['sign'] = sign
+            except Exception as e:
+                self.message_user(request, f"Gagal generate signature: {e}", level=messages.ERROR)
+                return redirect(reverse('admin:withdrawal_withdrawal_change', args=(wd.id,)))
+
+            trace, _ = UsdPayoutWithdrawal.objects.get_or_create(withdrawal=wd, defaults={"request_params": payload})
+            if trace and not trace.request_params:
+                trace.request_params = payload
+                trace.save(update_fields=['request_params'])
+
+            try:
+                try:
+                    logger.warning(
+                        "USD_PAYOUT singleOrder request: withdrawal=%s order=%s merNo=***%s bankCode=%s accNo=%s amount=%s raw=%s signA=%s sign=%s",
+                        wd.id,
+                        mer_order_no,
+                        settings.USD_PAYOUT_MER_NO[-6:],
+                        bank_code,
+                        acc_no[-4:] if acc_no else "",
+                        payload.get("orderAmount"),
+                        raw,
+                        sign_a[:10],
+                        sign[:10],
+                    )
+                except Exception:
+                    pass
+                resp = send_single_order(settings.USD_PAYOUT_API_URL, payload)
+            except Exception as e:
+                trace.response_payload = {"error": str(e)}
+                trace.save(update_fields=['response_payload'])
+                wd.status = 'PROCESSING'
+                wd.save(update_fields=['status'])
+                self.message_user(request, f"Gagal kirim ke USD payout: {e}", level=messages.ERROR)
+                return redirect(reverse('admin:withdrawal_withdrawal_change', args=(wd.id,)))
+
+            code_first = str(resp.get("code") or "").strip()
+            sign_key = (settings.USD_PAYOUT_SIGN_KEY or "").strip()
+            key_is_hex = len(sign_key) % 2 == 0 and all(c in "0123456789abcdefABCDEF" for c in sign_key) and bool(sign_key)
+            if code_first == "901007" and key_is_hex:
+                payload2 = dict(payload)
+                sign2, sign_a2, raw2 = sign_hmac_sha256_then_rsa_base64(
+                    {k: v for k, v in payload2.items() if k != "sign"},
+                    sign_key=sign_key,
+                    rsa_private_key_pem=settings.USD_PAYOUT_RSA_PRIVATE_KEY,
+                    hex_key=True,
+                )
+                payload2["sign"] = sign2
+                try:
+                    logger.warning(
+                        "USD_PAYOUT singleOrder retry (hex_key): withdrawal=%s order=%s raw=%s signA=%s sign=%s",
+                        wd.id,
+                        mer_order_no,
+                        raw2,
+                        sign_a2[:10],
+                        sign2[:10],
+                    )
+                except Exception:
+                    pass
+                try:
+                    resp2 = send_single_order(settings.USD_PAYOUT_API_URL, payload2)
+                    if resp2:
+                        resp = resp2
+                        payload = payload2
+                except Exception:
+                    pass
+
+            trace.response_payload = resp
+            trace.save(update_fields=['response_payload'])
+            try:
+                logger.warning(
+                    "USD_PAYOUT singleOrder response: withdrawal=%s order=%s resp=%s",
+                    wd.id,
+                    mer_order_no,
+                    json.dumps(_redact_for_log(resp), ensure_ascii=False),
+                )
+            except Exception:
+                pass
+
+            code = str(resp.get('code') or '').strip()
+            data = resp.get('data') if isinstance(resp.get('data'), dict) else {}
+            try:
+                st = int(data.get('status')) if data.get('status') is not None else None
+            except Exception:
+                st = None
+
+            if code in ('200', '500'):
+                if st == 7:
+                    wd.status = 'COMPLETED'
+                elif st in (2, 6, 8):
+                    wd.status = 'REJECTED'
+                else:
+                    wd.status = 'PROCESSING'
+                wd.save(update_fields=['status'])
+                self.message_user(request, f"Withdrawal #{wd.id} dikirim ke USD payout (code={code}, status={st})", level=messages.SUCCESS)
+                return redirect(reverse('admin:withdrawal_withdrawal_change', args=(wd.id,)))
+
+            wd.status = 'REJECTED'
+            wd.save(update_fields=['status'])
+            self.message_user(request, f"USD payout gagal: {resp.get('msg') or resp}", level=messages.ERROR)
+            return redirect(reverse('admin:withdrawal_withdrawal_change', args=(wd.id,)))
+
+        return redirect(reverse('admin:withdrawal_withdrawal_change', args=(wd.id,)))
+
     def render_change_form(self, request, context, add=False, change=False, form_url='', obj=None):
         if obj:
             initial = {
@@ -146,6 +349,17 @@ class WithdrawalAdmin(admin.ModelAdmin):
                 'jayapay_banks': JAYAPAY_BANKS,
                 'process_jayapay_url': reverse('admin:withdrawal_withdrawal_process_jayapay', args=(obj.id,)),
                 'jayapay_enabled': getattr(settings, 'JAYAPAY_ENABLED', False),
+                'usd_payout_initial': {
+                    'bankCode': '',
+                    'accNo': obj.bank_account.account_number if obj.bank_account else '',
+                    'accName': obj.bank_account.account_name if obj.bank_account else '',
+                    'email': getattr(obj.user, 'email', '') or f"user{obj.user_id}@example.com",
+                    'phone': (getattr(obj.bank_account, 'phone', '') or getattr(obj.user, 'phone', '') or '').strip(),
+                    'orderAmount': str(obj.net_amount or obj.amount),
+                },
+                'usd_payout_bank_codes': [{"code": c[0], "name": c[1]} for c in USD_PAYOUT_BANK_CODE_CHOICES],
+                'process_usd_payout_url': reverse('admin:withdrawal_withdrawal_process_usd_payout', args=(obj.id,)),
+                'usd_payout_enabled': getattr(settings, 'USD_PAYOUT_ENABLED', False),
             })
         return super().render_change_form(request, context, add, change, form_url, obj)
 

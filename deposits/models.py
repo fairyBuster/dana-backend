@@ -39,8 +39,10 @@ class GatewaySettings(models.Model):
     usd_gateway_api_url = models.CharField(max_length=255, blank=True, default='')
     usd_gateway_mer_no = models.CharField(max_length=100, blank=True, default='')
     usd_gateway_sign_key = models.CharField(max_length=255, blank=True, default='', help_text='Secret key untuk generate/verify signature')
-    usd_gateway_busi_code = models.CharField(max_length=20, blank=True, default='122002', help_text='Default busiCode (122002-122006)')
+    usd_gateway_busi_code = models.CharField(max_length=20, blank=True, default='122002', help_text='Default busiCode (122001-122006)')
     usd_gateway_redirect_url = models.CharField(max_length=255, blank=True, default='')
+    usd_gateway_min_deposit_amount = models.DecimalField(max_digits=15, decimal_places=2, default=0, help_text='Minimal nominal deposit USD (0 = tidak dibatasi)')
+    usd_gateway_max_deposit_amount = models.DecimalField(max_digits=15, decimal_places=2, default=0, help_text='Maksimal nominal deposit USD (0 = tidak dibatasi)')
     usd_gateway_bank_code = models.CharField(max_length=100, blank=True, default='', help_text='Override bankCode/IP yang dikirim ke provider (kosong = pakai IP client dari request)')
 
     updated_at = models.DateTimeField(auto_now=True)
@@ -75,6 +77,9 @@ class Deposit(models.Model):
     gateway = models.CharField(max_length=20, choices=GATEWAY_CHOICES)
     order_num = models.CharField(max_length=60, unique=True)
     amount = models.DecimalField(max_digits=15, decimal_places=2)
+    amount_currency_code = models.CharField(max_length=10, blank=True, default="")
+    credited_amount = models.DecimalField(max_digits=15, decimal_places=2, null=True, blank=True)
+    credited_currency_code = models.CharField(max_length=10, blank=True, default="")
     wallet_type = models.CharField(max_length=20, choices=WALLET_CHOICES)
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='PENDING')
 

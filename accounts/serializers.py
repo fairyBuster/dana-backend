@@ -77,8 +77,12 @@ class RegisterSerializer(serializers.ModelSerializer):
                 settings_obj = GeneralSetting.objects.order_by('-updated_at').first()
                 daily_limit = int(getattr(settings_obj, 'referral_daily_invite_limit', 0) or 0) if settings_obj else 0
                 if daily_limit > 0:
-                    today = timezone.localdate()
-                    start_dt = timezone.make_aware(datetime.combine(today, time.min), timezone.get_current_timezone())
+                    now_dt = timezone.now()
+                    today = timezone.localdate(now_dt) if timezone.is_aware(now_dt) else now_dt.date()
+                    if timezone.is_aware(now_dt):
+                        start_dt = timezone.make_aware(datetime.combine(today, time.min), timezone.get_current_timezone())
+                    else:
+                        start_dt = datetime.combine(today, time.min)
                     end_dt = start_dt + timedelta(days=1)
                     invited_today = User.objects.filter(referral_by=referrer, created_at__gte=start_dt, created_at__lt=end_dt).count()
                     if invited_today >= daily_limit:
@@ -99,8 +103,12 @@ class RegisterSerializer(serializers.ModelSerializer):
             settings_obj = GeneralSetting.objects.order_by('-updated_at').first()
             daily_limit = int(getattr(settings_obj, 'referral_daily_invite_limit', 0) or 0) if settings_obj else 0
             if daily_limit > 0:
-                today = timezone.localdate()
-                start_dt = timezone.make_aware(datetime.combine(today, time.min), timezone.get_current_timezone())
+                now_dt = timezone.now()
+                today = timezone.localdate(now_dt) if timezone.is_aware(now_dt) else now_dt.date()
+                if timezone.is_aware(now_dt):
+                    start_dt = timezone.make_aware(datetime.combine(today, time.min), timezone.get_current_timezone())
+                else:
+                    start_dt = datetime.combine(today, time.min)
                 end_dt = start_dt + timedelta(days=1)
                 with transaction.atomic():
                     referrer_locked = User.objects.select_for_update().get(pk=referral_by.pk)
@@ -310,6 +318,9 @@ class AccountStatsSerializer(serializers.ModelSerializer):
                 'trx_id': t.trx_id,
                 'type': t.type,
                 'amount': str(t.amount),
+                'currency_code': getattr(t, 'currency_code', '') or '',
+                'original_amount': str(getattr(t, 'original_amount', '') or ''),
+                'original_currency_code': getattr(t, 'original_currency_code', '') or '',
                 'status': t.status,
                 'created_at': t.created_at,
             }
@@ -528,7 +539,7 @@ class TransactionDetailSerializer(serializers.ModelSerializer):
     class Meta:
         model = Transaction
         fields = (
-            'trx_id', 'type', 'amount', 'description', 'status', 'wallet_type',
+            'trx_id', 'type', 'amount', 'currency_code', 'original_amount', 'original_currency_code', 'conversion_rate_to_idr', 'description', 'status', 'wallet_type',
             'product_name', 'upline_phone', 'investment_quantity', 'commission_level', 'created_at'
         )
 

@@ -10,6 +10,14 @@ from config import format_currency
 
 logger = logging.getLogger(__name__)
 
+
+def _now_in_zone(tz):
+    now = timezone.now()
+    if timezone.is_aware(now):
+        return timezone.localtime(now, tz)
+    return now
+
+
 class Command(BaseCommand):
     help = 'Process automatic profits for investments with auto profit method'
 
@@ -113,7 +121,7 @@ class Command(BaseCommand):
                         status='COMPLETED',
                         wallet_type=wallet_type,
                         related_transaction=investment.transaction,
-                        trx_id=f'AUTO-{timezone.localtime(timezone.now(), ZoneInfo("Asia/Jakarta")).strftime("%Y%m%d%H%M%S")}-{uuid.uuid4().hex[:6].upper()}'
+                        trx_id=f'AUTO-{_now_in_zone(ZoneInfo("Asia/Jakarta")).strftime("%Y%m%d%H%M%S")}-{uuid.uuid4().hex[:6].upper()}'
                     )
                     
                     # Process rebate commissions for profit claims
@@ -165,7 +173,7 @@ class Command(BaseCommand):
                                 status='COMPLETED',
                                 wallet_type='BALANCE',
                                 related_transaction=profit_transaction,
-                                trx_id=f'REL-{timezone.localtime(timezone.now(), ZoneInfo("Asia/Jakarta")).strftime("%Y%m%d%H%M%S")}-{uuid.uuid4().hex[:6].upper()}'
+                                trx_id=f'REL-{_now_in_zone(ZoneInfo("Asia/Jakarta")).strftime("%Y%m%d%H%M%S")}-{uuid.uuid4().hex[:6].upper()}'
                             )
                         # Return principal to user's wallet regardless of product flag
                         try:

@@ -9,6 +9,8 @@ services:
       - .:/app
       - media:/app/media
       - staticfiles:/app/staticfiles
+      - /etc/localtime:/etc/localtime:ro
+      - /etc/timezone:/etc/timezone:ro
     environment:
       - DEBUG=0
       - DATABASE_HOST=pgbouncer
@@ -21,15 +23,12 @@ services:
       - MAX_REQUESTS=1000
       - MAX_REQUESTS_JITTER=50
       - LOG_LEVEL=info
+      - TZ=Asia/Jakarta
     depends_on:
       pgbouncer:
         condition: service_started
     restart: unless-stopped
-    healthcheck:
-      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8000/health || exit 1"]
-      interval: 15s
-      timeout: 5s
-      retries: 5
+  
 
   db:
     image: postgres:18
@@ -39,9 +38,13 @@ services:
       POSTGRES_DB: ${DATABASE_NAME}
       POSTGRES_USER: ${DATABASE_USER}
       POSTGRES_PASSWORD: ${DATABASE_PASSWORD}
+      TZ: Asia/Jakarta
+    command: ["postgres", "-c", "timezone=Asia/Jakarta", "-c", "log_timezone=Asia/Jakarta"]
     volumes:
       - postgres_data:/var/lib/postgresql
       - ./database:/docker-entrypoint-initdb.d:ro
+      - /etc/localtime:/etc/localtime:ro
+      - /etc/timezone:/etc/timezone:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
       interval: 10s
@@ -56,8 +59,11 @@ services:
       - .env
     environment:
       PGPASSWORD: ${DATABASE_PASSWORD}
+      TZ: Asia/Jakarta
     volumes:
       - ./backups:/backups
+      - /etc/localtime:/etc/localtime:ro
+      - /etc/timezone:/etc/timezone:ro
     depends_on:
       - db
     restart: unless-stopped
@@ -93,11 +99,15 @@ services:
       - DB_PASSWORD=${DATABASE_PASSWORD}
       - DB_NAME=${DATABASE_NAME}
       - LISTEN_PORT=6432
-      - POOL_MODE=transaction
+      - POOL_MODE=session
       - AUTH_TYPE=scram-sha-256
+      - TZ=Asia/Jakarta
     depends_on:
       - db
     restart: unless-stopped
+    volumes:
+      - /etc/localtime:/etc/localtime:ro
+      - /etc/timezone:/etc/timezone:ro
   
   caddy:
     image: caddy:2-alpine
@@ -107,6 +117,7 @@ services:
       - APP_DOMAIN=${APP_DOMAIN}
       - ACME_EMAIL=${ACME_EMAIL:-}
       - CORS_ORIGIN_REGEX=${CORS_ORIGIN_REGEX:-^https?://(localhost|127\.0\.0\.1)(:\d+)?$}
+      - TZ=Asia/Jakarta
     ports:
       - "80:80"
       - "443:443"
@@ -115,6 +126,8 @@ services:
       - .:/app:ro
       - media:/app/media:ro
       - staticfiles:/app/staticfiles:ro
+      - /etc/localtime:/etc/localtime:ro
+      - /etc/timezone:/etc/timezone:ro
       - caddy_data:/data
       - caddy_config:/config
     depends_on:

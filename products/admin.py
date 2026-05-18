@@ -293,7 +293,7 @@ class TransactionAdmin(admin.ModelAdmin):
     
     fieldsets = (
         (None, {
-            'fields': ('trx_id', 'user', 'type', 'amount', 'description', 
+            'fields': ('trx_id', 'user', 'type', 'amount', 'currency_code', 'original_amount', 'original_currency_code', 'conversion_rate_to_idr', 'description', 
                       'status', 'wallet_type')
         }),
         ('Investment Details', {
@@ -348,10 +348,33 @@ class TransactionAdmin(admin.ModelAdmin):
         else:  # DEBIT or others
             color = '#dc3545'  # Red for debit
             prefix = '-'
-        
-        amount = format_currency(obj.amount, sign=prefix)
-        return format_html('<span style="color: {color}; font-weight: bold;">{amount}</span>', 
-                         color=color, amount=amount)
+
+        code = (getattr(obj, "currency_code", "") or "").strip().upper()
+        try:
+            num = f"{obj.amount:,.2f}"
+        except Exception:
+            num = str(obj.amount)
+        main = f"{prefix}{num} {code}".strip()
+
+        original_amount = getattr(obj, "original_amount", None)
+        original_code = (getattr(obj, "original_currency_code", "") or "").strip().upper()
+        rate = getattr(obj, "conversion_rate_to_idr", None)
+        if original_amount is not None:
+            try:
+                orig_num = f"{original_amount:,.2f}"
+            except Exception:
+                orig_num = str(original_amount)
+            suffix = f"IDR rate {rate}" if rate is not None else "IDR"
+            extra = f"{orig_num} {original_code or 'IDR'} ({suffix})"
+            return format_html(
+                '<div><span style="color: {color}; font-weight: bold;">{main}</span></div>'
+                '<div><span style="color: #6c757d;">orig: {extra}</span></div>',
+                color=color,
+                main=main,
+                extra=extra,
+            )
+
+        return format_html('<span style="color: {color}; font-weight: bold;">{main}</span>', color=color, main=main)
     amount_display.short_description = 'Amount'
     
     def wallet_type_display(self, obj):

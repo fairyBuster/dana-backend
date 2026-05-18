@@ -21,6 +21,13 @@ USER_TAG = "User API"
 ADMIN_TAG = "Admin API"
 
 
+def _now_in_zone(tz):
+    now = timezone.now()
+    if timezone.is_aware(now):
+        return timezone.localtime(now, tz)
+    return now
+
+
 class AttendanceSettingsViewSet(viewsets.ModelViewSet):
     queryset = AttendanceSettings.objects.all()
     serializer_class = AttendanceSettingsSerializer
@@ -106,7 +113,7 @@ class AttendanceLogViewSet(viewsets.ReadOnlyModelViewSet):
     def streak(self, request):
         user = request.user
         local_zone = ZoneInfo('Asia/Jakarta')
-        now_local = timezone.localtime(timezone.now(), local_zone)
+        now_local = _now_in_zone(local_zone)
         today = now_local.date()
         yesterday = today - timezone.timedelta(days=1)
 
@@ -160,7 +167,7 @@ class AttendanceLogViewSet(viewsets.ReadOnlyModelViewSet):
         user = request.user
         # Gunakan tanggal lokal Asia/Jakarta agar batas hari mengikuti waktu Indonesia
         local_zone = ZoneInfo('Asia/Jakarta')
-        now_local = timezone.localtime(timezone.now(), local_zone)
+        now_local = _now_in_zone(local_zone)
         today = now_local.date()
 
         # Cek sudah klaim hari ini
@@ -312,7 +319,7 @@ class AttendanceLogViewSet(viewsets.ReadOnlyModelViewSet):
     def claim_bonus(self, request):
         user = request.user
         local_zone = ZoneInfo('Asia/Jakarta')
-        now_local = timezone.localtime(timezone.now(), local_zone)
+        now_local = _now_in_zone(local_zone)
         today = now_local.date()
 
         settings_obj = AttendanceSettings.objects.filter(is_active=True).order_by('-created_at').first()

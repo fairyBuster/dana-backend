@@ -53,4 +53,69 @@
       </div>
     </form>
   </div>
+
+  <div class="module" style="margin-top: 2rem;">
+    <h2>Process via USD Payout</h2>
+    {% if not usd_payout_enabled %}
+      <p style="color:#b00;">USD payout tidak aktif. Set <code>USD_PAYOUT_ENABLED=true</code> dan isi konfigurasi merchant.</p>
+    {% endif %}
+
+    <form method="post" action="{{ process_usd_payout_url }}" novalidate>
+      {% csrf_token %}
+      <fieldset class="module aligned">
+        <div class="form-row">
+          <div>
+            <label for="id_usd_bankCode">Bank Code</label>
+            <select id="id_usd_bankCode" name="bankCode" required>
+              <option value="">-- pilih bankCode --</option>
+              {% for b in usd_payout_bank_codes %}
+                <option value="{{ b.code }}" {% if usd_payout_initial.bankCode == b.code %}selected{% endif %}>
+                  {{ b.code }} - {{ b.name }}
+                </option>
+              {% endfor %}
+            </select>
+          </div>
+        </div>
+
+        <div class="form-row">
+          <div>
+            <label for="id_usd_accNo">Account Number</label>
+            <input type="text" id="id_usd_accNo" name="accNo" value="{{ usd_payout_initial.accNo }}" required />
+          </div>
+        </div>
+
+        <div class="form-row">
+          <div>
+            <label for="id_usd_accName">Account Name</label>
+            <input type="text" id="id_usd_accName" name="accName" value="{{ usd_payout_initial.accName }}" required />
+          </div>
+        </div>
+
+        <div class="form-row">
+          <div>
+            <label for="id_usd_email">Email</label>
+            <input type="text" id="id_usd_email" name="email" value="{{ usd_payout_initial.email }}" />
+          </div>
+        </div>
+
+        <div class="form-row">
+          <div>
+            <label for="id_usd_phone">Phone</label>
+            <input type="text" id="id_usd_phone" name="phone" value="{{ usd_payout_initial.phone }}" />
+          </div>
+        </div>
+
+        <div class="form-row">
+          <div>
+            <label for="id_usd_orderAmount">Amount</label>
+            <input type="number" step="0.01" id="id_usd_orderAmount" name="orderAmount" value="{{ usd_payout_initial.orderAmount }}" required />
+          </div>
+        </div>
+      </fieldset>
+
+      <div class="submit-row">
+        <button type="submit" class="default">Submit to USD Payout</button>
+      </div>
+    </form>
+  </div>
 {% endblock %}

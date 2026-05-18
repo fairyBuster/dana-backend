@@ -91,6 +91,10 @@ class TransactionSerializer(serializers.ModelSerializer):
             'user_phone',
             'product_name',
             'upline_phone',
+            'currency_code',
+            'original_amount',
+            'original_currency_code',
+            'conversion_rate_to_idr',
             'bank_account_name',
             'bank_account_number',
             'bank_name',
@@ -255,8 +259,8 @@ class InvestmentSerializer(serializers.ModelSerializer):
     daily_profit = serializers.DecimalField(max_digits=15, decimal_places=2, read_only=True)
     total_potential_profit = serializers.DecimalField(max_digits=15, decimal_places=2, read_only=True)
     remaining_profit = serializers.DecimalField(max_digits=15, decimal_places=2, read_only=True)
-    can_claim_today = serializers.BooleanField(read_only=True)
-    can_claim_manually = serializers.BooleanField(read_only=True)
+    can_claim_today = serializers.SerializerMethodField()
+    can_claim_manually = serializers.SerializerMethodField()
     next_claim_time_calculated = serializers.SerializerMethodField()
     product_image = serializers.SerializerMethodField()
     profit_holiday_active = serializers.SerializerMethodField()
@@ -274,6 +278,26 @@ class InvestmentSerializer(serializers.ModelSerializer):
     def get_next_claim_time_calculated(self, obj):
         """Get next claim time even for new investments"""
         return obj.get_next_claim_time()
+
+    def get_can_claim_today(self, obj):
+        try:
+            obj.update_remaining_days()
+        except Exception:
+            pass
+        try:
+            return bool(obj.can_claim_today())
+        except Exception:
+            return False
+
+    def get_can_claim_manually(self, obj):
+        try:
+            obj.update_remaining_days()
+        except Exception:
+            pass
+        try:
+            return bool(obj.can_claim_manually())
+        except Exception:
+            return False
 
     def get_profit_holiday_active(self, obj):
         s = self._get_profit_holiday_settings()
@@ -317,7 +341,9 @@ class InvestmentSerializer(serializers.ModelSerializer):
         s = self._get_profit_holiday_settings()
         if not s or not s.is_active:
             return False
-        return ProfitHolidaySettings.is_profit_blocked_today(timezone.localdate())
+        now_dt = timezone.now()
+        today = timezone.localdate(now_dt) if timezone.is_aware(now_dt) else now_dt.date()
+        return ProfitHolidaySettings.is_profit_blocked_today(today)
     
     def get_product_image(self, obj):
         product = obj.product

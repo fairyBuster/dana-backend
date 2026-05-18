@@ -24,6 +24,8 @@ class Command(BaseCommand):
         gs.klikpay_enabled = True
         gs.min_deposit_amount = gs.min_deposit_amount or 0
         gs.max_deposit_amount = gs.max_deposit_amount or 0
+        gs.usd_gateway_min_deposit_amount = gs.usd_gateway_min_deposit_amount or 0
+        gs.usd_gateway_max_deposit_amount = gs.usd_gateway_max_deposit_amount or 0
 
         # Klikpay
         gs.klikpay_public_key = klikpay_public_key

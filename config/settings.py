@@ -174,7 +174,7 @@ TIME_ZONE = 'Asia/Jakarta'
 
 USE_I18N = True
 
-USE_TZ = True
+USE_TZ = False
 
 CURRENCY_CODE = os.environ.get('CURRENCY_CODE', 'IDR').strip()
 CURRENCY_SYMBOL = os.environ.get('CURRENCY_SYMBOL', 'Rp').strip()
@@ -222,6 +222,8 @@ REST_FRAMEWORK = {
     'EXCEPTION_HANDLER': 'config.throttling.drf_exception_handler',
     'DEFAULT_PAGINATION_CLASS': 'rest_framework.pagination.PageNumberPagination',
     'PAGE_SIZE': 20,
+    'DATETIME_FORMAT': '%Y-%m-%d %H:%M:%S',
+    'DATE_FORMAT': '%Y-%m-%d',
     # Rate limiting (throttling)
     'DEFAULT_THROTTLE_CLASSES': [
         'rest_framework.throttling.ScopedRateThrottle',
@@ -304,6 +306,15 @@ JAYAPAY_MERCHANT_CODE = os.environ.get('JAYAPAY_MERCHANT_CODE', '').strip()
 JAYAPAY_PRIVATE_KEY = os.environ.get('JAYAPAY_PRIVATE_KEY', '').strip().strip('"').strip("'")
 APP_DOMAIN = os.environ.get('APP_DOMAIN', 'api.ggeeccss.xyz').strip()
 JAYAPAY_NOTIFY_URL = f"https://{APP_DOMAIN}/api/withdrawals/jayapay/callback/"
+
+# USD payout gateway (payment on behalf / payout)
+USD_PAYOUT_ENABLED = os.environ.get('USD_PAYOUT_ENABLED', 'False').strip().lower() in ('true', '1', 'yes', 'on')
+USD_PAYOUT_API_URL = os.environ.get('USD_PAYOUT_API_URL', 'https://taslk.gctpk.com/payout/singleOrder').strip().strip('"').strip("'")
+USD_PAYOUT_MER_NO = os.environ.get('USD_PAYOUT_MER_NO', '').strip()
+USD_PAYOUT_SIGN_KEY = os.environ.get('USD_PAYOUT_SIGN_KEY', '').strip()
+USD_PAYOUT_RSA_PRIVATE_KEY = os.environ.get('USD_PAYOUT_RSA_PRIVATE_KEY', '').strip().strip('"').strip("'")
+USD_PAYOUT_BUSI_CODE = os.environ.get('USD_PAYOUT_BUSI_CODE', '224001').strip()
+USD_PAYOUT_NOTIFY_URL = f"https://{APP_DOMAIN}/api/withdrawals/usd-payout/callback/"
 
 # Deposit kini menggunakan konfigurasi dari admin (GatewaySettings)
 

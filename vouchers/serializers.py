@@ -20,6 +20,8 @@ class VoucherSerializer(serializers.ModelSerializer):
         
         user = request.user
         now = timezone.now()
+        jakarta_tz = ZoneInfo('Asia/Jakarta')
+        now_local = timezone.localtime(now, jakarta_tz) if timezone.is_aware(now) else now
 
         # 1. Check time
         if obj.start_at and now < obj.start_at:
@@ -29,8 +31,6 @@ class VoucherSerializer(serializers.ModelSerializer):
             
         # 2. Check quota (Global/Daily)
         if obj.is_daily_claim:
-             jakarta_tz = ZoneInfo('Asia/Jakarta')
-             now_local = now.astimezone(jakarta_tz)
              today_start_local = now_local.replace(hour=0, minute=0, second=0, microsecond=0)
              
              # Note: This might be slow for many vouchers; optimization would require annotating the queryset
@@ -47,8 +47,6 @@ class VoucherSerializer(serializers.ModelSerializer):
         
         # 3. Check User Claim Status
         if obj.is_daily_claim:
-             jakarta_tz = ZoneInfo('Asia/Jakarta')
-             now_local = now.astimezone(jakarta_tz)
              today_start_local = now_local.replace(hour=0, minute=0, second=0, microsecond=0)
              
              if VoucherUsage.objects.filter(voucher=obj, user=user, used_at__gte=today_start_local).exists():
