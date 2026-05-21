@@ -16,10 +16,10 @@ services:
       - DATABASE_HOST=pgbouncer
       - DATABASE_PORT=6432
       - DB_CONN_MAX_AGE=0
-      - WORKERS=3
+      - WORKERS=6
       - THREADS=2
       - TIMEOUT=120
-      - KEEP_ALIVE=65
+      - KEEP_ALIVE=15
       - MAX_REQUESTS=1000
       - MAX_REQUESTS_JITTER=50
       - LOG_LEVEL=info

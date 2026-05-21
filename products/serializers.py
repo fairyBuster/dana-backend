@@ -4,6 +4,7 @@ from accounts.models import GeneralSetting
 from django.core.files.storage import default_storage
 from django.conf import settings
 from django.utils import timezone
+from decimal import Decimal
 
 class ProductListSerializer(serializers.ModelSerializer):
     """
@@ -81,6 +82,9 @@ class TransactionSerializer(serializers.ModelSerializer):
     withdrawal_service_duration_hours = serializers.SerializerMethodField()
     withdrawal_service_fee_percent = serializers.SerializerMethodField()
     withdrawal_service_fee_fixed = serializers.SerializerMethodField()
+    converted_amount = serializers.SerializerMethodField()
+    converted_currency_code = serializers.SerializerMethodField()
+    converted_rate_to_idr = serializers.SerializerMethodField()
     
     class Meta:
         model = Transaction
@@ -126,6 +130,45 @@ class TransactionSerializer(serializers.ModelSerializer):
         except Exception:
             return None
         return None
+
+    def _get_converted_for_deposit_idr(self, obj):
+        if obj.type != 'DEPOSIT':
+            return None, None, None
+        if (obj.currency_code or '').strip().upper() != 'IDR':
+            return None, None, None
+        try:
+            gs = GeneralSetting.objects.order_by('-updated_at').first()
+        except Exception:
+            gs = None
+        if not gs:
+            return None, None, None
+
+        code = (getattr(gs, 'currency_code', None) or 'IDR').strip().upper()
+        try:
+            rate_to_idr = Decimal(str(getattr(gs, 'currency_rate_to_idr', None) or '1'))
+        except Exception:
+            rate_to_idr = Decimal('1')
+
+        if code == 'IDR' or rate_to_idr <= 0:
+            return None, None, None
+
+        try:
+            converted = (Decimal(str(obj.amount or 0)) / rate_to_idr).quantize(Decimal('0.01'))
+        except Exception:
+            return None, None, None
+        return converted, code, rate_to_idr
+
+    def get_converted_amount(self, obj):
+        converted, _, _ = self._get_converted_for_deposit_idr(obj)
+        return converted
+
+    def get_converted_currency_code(self, obj):
+        _, code, _ = self._get_converted_for_deposit_idr(obj)
+        return code
+
+    def get_converted_rate_to_idr(self, obj):
+        _, _, rate_to_idr = self._get_converted_for_deposit_idr(obj)
+        return rate_to_idr
 
     def validate(self, data):
         # Validate amount is positive

@@ -22,7 +22,7 @@ from decimal import Decimal
 from drf_spectacular.utils import extend_schema, extend_schema_view, OpenApiExample, OpenApiResponse, OpenApiParameter
 from .serializers import RankLevelSerializer, RankStatusResponseSerializer
 from .models import RankLevel
-from .utils import calculate_user_rank_progress, calculate_user_rank_progress_breakdown, send_whatsapp_otp, check_whatsapp_registered, validate_whatsapp_otp, normalize_phone
+from .utils import calculate_user_rank_progress, calculate_user_rank_progress_breakdown, send_whatsapp_otp, check_whatsapp_registered, validate_whatsapp_otp, normalize_phone, is_indonesia_phone
 import random
 import base64
 import json
@@ -118,6 +118,11 @@ class RequestOTPView(APIView):
             )
         
         phone = normalize_phone(raw_phone)
+        if not is_indonesia_phone(phone):
+            return Response(
+                {'detail': 'OTP tidak diperlukan untuk nomor non-Indonesia.'},
+                status=status.HTTP_200_OK
+            )
             
         settings_obj = GeneralSetting.objects.order_by('-updated_at').first()
         if not settings_obj or not settings_obj.otp_enabled:
@@ -296,13 +301,14 @@ class RegisterView(generics.CreateAPIView):
         # Normalize phone input
         raw_phone = request.data.get('phone')
         phone = normalize_phone(raw_phone)
+        require_otp = is_indonesia_phone(phone)
 
         # OTP Verification
         setting = GeneralSetting.objects.order_by('-updated_at').first()
         wa_checked = False
         wa_ok = None
         wa_msg = None
-        if setting and setting.whatsapp_check_enabled:
+        if require_otp and setting and setting.whatsapp_check_enabled:
             wa_checked = True
             wa_ok, wa_msg = check_whatsapp_registered(phone)
             if not wa_ok:
@@ -310,7 +316,7 @@ class RegisterView(generics.CreateAPIView):
                     return Response({'phone': ['CheckNumber API key invalid atau tidak aktif.']}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
                 return Response({'phone': [f'Registrasi ditolak: nomor ini tidak terdeteksi punya WhatsApp aktif ({wa_msg}).']}, status=status.HTTP_400_BAD_REQUEST)
 
-        if setting and setting.otp_enabled:
+        if require_otp and setting and setting.otp_enabled:
             otp_code = request.data.get('otp')
             # phone variable is already normalized
 
@@ -348,7 +354,7 @@ class RegisterView(generics.CreateAPIView):
                         pass
                 except PhoneOTP.DoesNotExist:
                     return Response({'otp': ['OTP not requested or expired.']}, status=status.HTTP_400_BAD_REQUEST)
-        elif setting and setting.whatsapp_check_enabled:
+        elif require_otp and setting and setting.whatsapp_check_enabled:
             pass
 
         # Prepare data with normalized phone
@@ -360,7 +366,7 @@ class RegisterView(generics.CreateAPIView):
         user = serializer.save()
         
         # Clean up OTP after successful registration
-        if setting and setting.otp_enabled:
+        if require_otp and setting and setting.otp_enabled:
             PhoneOTP.objects.filter(phone=phone).delete()
         
         # setting already fetched above

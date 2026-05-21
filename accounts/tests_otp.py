@@ -122,6 +122,27 @@ class OTPTest(TestCase):
         self.assertEqual(response.status_code, status.HTTP_201_CREATED)
         mock_check.assert_called_once()
 
+    @patch('accounts.views.check_whatsapp_registered')
+    def test_register_non_indonesia_phone_bypass_otp(self, mock_check):
+        self.setting.otp_enabled = True
+        self.setting.whatsapp_check_enabled = True
+        self.setting.checknumber_api_key = 'dummy'
+        self.setting.save()
+
+        data = {
+            'username': 'userus',
+            'phone': '+14155550123',
+            'password': 'StrongPassword123!',
+            'password2': 'StrongPassword123!',
+            'email': 'userus@example.com',
+            'full_name': 'User US',
+        }
+        response = self.client.post('/api/auth/register/', data)
+        if response.status_code != status.HTTP_201_CREATED:
+            print("Non-ID register failed:", response.data)
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(mock_check.call_count, 0)
+
     def test_email_login_token_success(self):
         u = self.User.objects.create(
             username='uemail',

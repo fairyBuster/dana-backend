@@ -9,6 +9,8 @@ from datetime import datetime, timedelta
 from .models import Product, Transaction, Investment, ProfitHolidaySettings
 from .forms import ProductAdminForm
 from config import format_currency
+from accounts.models import GeneralSetting
+from decimal import Decimal
 
 # Custom admin filters for investment tracking
 class InvestmentStatusFilter(admin.SimpleListFilter):
@@ -373,6 +375,34 @@ class TransactionAdmin(admin.ModelAdmin):
                 main=main,
                 extra=extra,
             )
+
+        if t == 'DEPOSIT' and code == 'IDR':
+            try:
+                gs = GeneralSetting.objects.order_by('-updated_at').first()
+            except Exception:
+                gs = None
+            if gs:
+                target_code = (getattr(gs, 'currency_code', None) or 'IDR').strip().upper()
+                try:
+                    rate_to_idr = Decimal(str(getattr(gs, 'currency_rate_to_idr', None) or '1'))
+                except Exception:
+                    rate_to_idr = Decimal('1')
+
+                if target_code != 'IDR' and rate_to_idr > 0:
+                    try:
+                        converted = (Decimal(str(obj.amount or 0)) / rate_to_idr).quantize(Decimal('0.01'))
+                        converted_num = f"{converted:,.2f}"
+                    except Exception:
+                        converted_num = None
+                    if converted_num is not None:
+                        extra = f"{prefix}{converted_num} {target_code} (rate {rate_to_idr} IDR)"
+                        return format_html(
+                            '<div><span style="color: {color}; font-weight: bold;">{main}</span></div>'
+                            '<div><span style="color: #6c757d;">{extra}</span></div>',
+                            color=color,
+                            main=main,
+                            extra=extra,
+                        )
 
         return format_html('<span style="color: {color}; font-weight: bold;">{main}</span>', color=color, main=main)
     amount_display.short_description = 'Amount'

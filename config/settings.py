@@ -232,7 +232,7 @@ REST_FRAMEWORK = {
     ],
     'DEFAULT_THROTTLE_RATES': {
         # Global per-IP for anonymous and per-user for authenticated
-        'anon': '10/min',
+        'anon': '100/min',
         'user': '100/min',
         'admin_user': '100/min',
         # Scoped endpoints

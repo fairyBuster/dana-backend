@@ -31,6 +31,11 @@ def normalize_phone(phone: str) -> str:
         return f'+62{p}'
     return p
 
+
+def is_indonesia_phone(normalized_phone: str) -> bool:
+    p = (normalized_phone or "").strip()
+    return p.startswith("+62")
+
 def check_whatsapp_registered(phone: str, poll_timeout_seconds: int = 25, poll_interval_seconds: float = 1.5):
     """
     Cek apakah nomor memiliki akun WhatsApp aktif menggunakan checknumber.ai.
